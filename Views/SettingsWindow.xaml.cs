@@ -92,7 +92,6 @@ public partial class SettingsWindow : Window
 
         ChkHideRecents.IsChecked = s.HideExplorerRecents;
         ChkClearJump.IsChecked = s.ClearRecentJumpList;
-        ChkCleanContextMenus.IsChecked = s.CleanContextMenus;
         ChkFocusDnd.IsChecked = s.EnableFocusDnd;
 
         RefreshHotKeyLabels();
@@ -155,7 +154,6 @@ public partial class SettingsWindow : Window
         LblExplorer.Text = L10n.Tr("文件资源管理器隐私防护", "檔案總管隱私防護", "File Explorer Privacy Shield");
         ChkHideRecents.Content = L10n.Tr("在快速访问中隐藏“最近使用的文件”和“常用文件夹”", "在快速存取中隱藏「最近使用的檔案」和「常用資料夾」", "Hide Recent Files & Frequent Folders in Quick Access");
         ChkClearJump.Content = L10n.Tr("进入演讲模式时清理最近跳转列表记录", "進入簡報模式時清理最近跳轉清單紀錄", "Clear recent Jump List history when entering presentation mode");
-        ChkCleanContextMenus.Content = L10n.Tr("清理右键菜单（精简纯净桌面菜单并临时屏蔽文件右键第三方杂项）", "清理右鍵選單（精簡純淨桌面選單並暫時屏蔽檔案右鍵第三方雜項）", "Clean right-click menus (minimal desktop menu & hide 3rd-party file menu clutter)");
         LblFocus.Text = L10n.Tr("通知与勿扰", "通知與勿擾", "Notifications & Do Not Disturb");
         ChkFocusDnd.Content = L10n.Tr("自动屏蔽 Windows 弹窗通知", "自動屏蔽 Windows 彈出通知", "Suppress Windows toast notifications automatically");
 
@@ -171,7 +169,6 @@ public partial class SettingsWindow : Window
         ChkLockOutput.Tag = L10n.Tr("防止接入无扬声器的 HDMI 投影仪时自动抢走声音输出。", "防止接入無揚聲器的 HDMI 投影機時自動搶走聲音輸出。", "Prevents HDMI projectors without speakers from hijacking your audio output.");
         ChkHideRecents.Tag = L10n.Tr("备份 ShowRecent / ShowFrequent 注册表状态，退出演讲模式后自动恢复。", "備份 ShowRecent / ShowFrequent 登錄檔狀態，退出簡報模式後自動恢復。", "Backs up ShowRecent / ShowFrequent registry flags and restores them automatically after exiting.");
         ChkCleanTaskbarWidgets.Tag = L10n.Tr("演讲期间隐藏任务栏搜索、多任务视图、Copilot 及天气/资讯小组件，退出后原样恢复。", "簡報期間隱藏工作列搜尋、多工檢視、Copilot 及天氣/資訊小工具，退出後原樣恢復。", "Hides Search, Task View, Copilot, Chat, and Weather/Widgets on the taskbar during presentations and restores them on exit.");
-        ChkCleanContextMenus.Tag = L10n.Tr("完整保留打开、复制、粘贴、新建、属性及本机原有的压缩/解压软件菜单（如 7-Zip/WinRAR/好压等），仅屏蔽其余第三方杂项。", "完整保留開啟、複製、貼上、新增、內容及本機原有的壓縮/解壓軟體選單（如 7-Zip/WinRAR 等），僅屏蔽其餘第三方雜項。", "Preserves Open, Copy, Paste, New, Properties, and your installed archiver menus (7-Zip, WinRAR, Bandizip, etc.) while hiding other 3rd-party clutter.");
         ChkFocusDnd.Tag = L10n.Tr("演讲期间临时关闭 Windows 弹窗通知，退出后自动恢复原状。", "簡報期間暫時關閉 Windows 彈出通知，退出後自動恢復原狀。", "Temporarily disables Windows PushNotifications ToastEnabled during presentations and restores it on exit.");
 
         TxtInspector.Text = L10n.Tr("将鼠标悬停在选项上可在此查看说明。", "將滑鼠懸停在選項上可在此檢視說明。", "Hover any option for details.");
@@ -186,7 +183,7 @@ public partial class SettingsWindow : Window
             bool active = _engine.IsPresenting;
             LblGenPresentTitle.Text = L10n.Tr("演讲模式", "簡報模式", "Presentation Mode");
             LblGenPresentSub.Text = active
-                ? L10n.Tr("当前已开启 — 桌面、任务栏、右键菜单与隐私防护生效中", "目前已開啟 — 桌面、工作列、右鍵選單與隱私防護生效中", "Active — desktop, taskbar, context menus & app shield enabled")
+                ? L10n.Tr("当前已开启 — 桌面、任务栏与隐私防护生效中", "目前已開啟 — 桌面、工作列與隱私防護生效中", "Active — desktop, taskbar & app shield enabled")
                 : L10n.Tr("当前为正常模式 — 点击右侧按钮可立即开启演讲防护", "目前為正常模式 — 點擊右側按鈕可立即開啟簡報防護", "Normal Mode — click the button on the right to start presenting");
             GenStatusDot.Fill = new SolidColorBrush(active ? Color.FromRgb(34, 197, 94) : Color.FromRgb(107, 114, 128));
             GenPresentCard.BorderBrush = new SolidColorBrush(active ? Color.FromRgb(34, 197, 94) : Color.FromRgb(44, 48, 58));
@@ -244,7 +241,6 @@ public partial class SettingsWindow : Window
         s.LockInputDevice = ChkLockInput.IsChecked == true;
         s.HideExplorerRecents = ChkHideRecents.IsChecked == true;
         s.ClearRecentJumpList = ChkClearJump.IsChecked == true;
-        s.CleanContextMenus = ChkCleanContextMenus.IsChecked == true;
         s.EnableFocusDnd = ChkFocusDnd.IsChecked == true;
         _engine.SaveSettings();
     }

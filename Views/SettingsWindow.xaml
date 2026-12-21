@@ -347,9 +347,6 @@
                                           MouseEnter="OnHoverInfo" Tag="Backs up ShowRecent / ShowFrequent registry flags and restores them automatically after exiting."/>
                                 <CheckBox x:Name="ChkClearJump" Content="Clear recent Jump List history when entering presentation mode" Style="{StaticResource ModernCheck}"
                                           Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
-                                <CheckBox x:Name="ChkCleanContextMenus" Content="Clean desktop &amp; File Explorer right-click context menus (hide 3rd-party clutter)" Style="{StaticResource ModernCheck}"
-                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"
-                                          MouseEnter="OnHoverInfo"/>
                             </StackPanel>
                         </Border>
 
@@ -371,7 +368,7 @@
             <Grid>
                 <TextBlock x:Name="TxtInspector" Text="Hover any option for details."
                            Foreground="#9CA3AF" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                <TextBlock x:Name="TxtVersionFooter" Text="StageShield for Windows v1.6.0"
+                <TextBlock x:Name="TxtVersionFooter" Text="StageShield for Windows v1.7.0"
                            Foreground="#6B7280" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"/>
             </Grid>
         </Border>

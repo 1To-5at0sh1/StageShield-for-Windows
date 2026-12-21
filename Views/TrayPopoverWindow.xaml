@@ -20,7 +20,7 @@
                         <TextBlock x:Name="StateSubtitle" Text="Normal Mode" Foreground="#9CA3AF" FontSize="11"/>
                     </StackPanel>
                 </StackPanel>
-                <TextBlock Text="v1.6" Foreground="#6B7280" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Top"/>
+                <TextBlock Text="v1.7" Foreground="#6B7280" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Top"/>
             </Grid>
 
             <!-- Primary Presentation Toggle Card -->

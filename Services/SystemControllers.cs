@@ -130,14 +130,8 @@ public sealed class WallpaperCurtainManager
         string targetDeviceName,
         string hexColor,
         bool showAllowedIcons,
-        bool cleanContextMenu,
         IEnumerable<string> allowedProcesses,
-        IReadOnlyList<InstalledAppEntry> installedApps,
-        Action? onRefreshDesktop = null,
-        Action? onToggleSpeaker = null,
-        Action? onToggleMic = null,
-        Action? onOpenSettings = null,
-        Action? onExitPresentation = null)
+        IReadOnlyList<InstalledAppEntry> installedApps)
     {
         Hide();
         var targets = scope == DisplayScope.AllDisplays
@@ -253,12 +247,6 @@ public sealed class WallpaperCurtainManager
                 w.Content = panel;
             }
 
-            if (cleanContextMenu)
-            {
-                w.ContextMenu = BuildCleanDesktopContextMenu(
-                    onRefreshDesktop, onToggleSpeaker, onToggleMic, onOpenSettings, onExitPresentation);
-            }
-
             w.SourceInitialized += (_, _) =>
             {
                 var hwnd = new WindowInteropHelper(w).Handle;
@@ -362,171 +350,6 @@ public sealed class WallpaperCurtainManager
         catch { return null; }
     }
 
-    private static System.Windows.Controls.ContextMenu BuildCleanDesktopContextMenu(
-        Action? onRefresh,
-        Action? onToggleSpeaker,
-        Action? onToggleMic,
-        Action? onOpenSettings,
-        Action? onExitPresentation)
-    {
-        var menu = new System.Windows.Controls.ContextMenu
-        {
-            Background = new SolidColorBrush(Color.FromRgb(26, 29, 38)),
-            Foreground = new SolidColorBrush(Color.FromRgb(243, 244, 246)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(51, 56, 69)),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(4)
-        };
-
-        System.Windows.Controls.MenuItem MakeItem(string header, Action? action)
-        {
-            var mi = new System.Windows.Controls.MenuItem
-            {
-                Header = header,
-                Foreground = new SolidColorBrush(Color.FromRgb(243, 244, 246)),
-                Background = new SolidColorBrush(Color.FromRgb(26, 29, 38)),
-                Padding = new Thickness(8, 5, 12, 5),
-                FontSize = 12.5
-            };
-            if (action != null)
-                mi.Click += (_, _) => action.Invoke();
-            return mi;
-        }
-
-        string explorerExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-        string desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-
-        // Open File Explorer
-        menu.Items.Add(MakeItem(L10n.Tr("打开文件资源管理器", "開啟檔案總管", "Open File Explorer"), () =>
-        {
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = explorerExe,
-                    Arguments = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
-                    UseShellExecute = true
-                });
-            }
-            catch { }
-        }));
-
-        // Paste files to Desktop
-        var pasteItem = MakeItem(L10n.Tr("粘贴", "貼上", "Paste"), () =>
-        {
-            try
-            {
-                if (!System.Windows.Clipboard.ContainsFileDropList()) return;
-                var files = System.Windows.Clipboard.GetFileDropList();
-                string? lastDest = null;
-                foreach (string? src in files)
-                {
-                    if (string.IsNullOrEmpty(src)) continue;
-                    string name = Path.GetFileName(src);
-                    string dest = GetUniqueDesktopPath(desktopDir, name, isDir: Directory.Exists(src));
-                    if (File.Exists(src))
-                    {
-                        File.Copy(src, dest, overwrite: false);
-                        lastDest = dest;
-                    }
-                    else if (Directory.Exists(src))
-                    {
-                        CopyDirectoryRecursive(src, dest);
-                        lastDest = dest;
-                    }
-                }
-                if (!string.IsNullOrEmpty(lastDest))
-                {
-                    Process.Start(new ProcessStartInfo
-                    {
-                        FileName = explorerExe,
-                        Arguments = $"/select,\"{lastDest}\"",
-                        UseShellExecute = true
-                    });
-                }
-            }
-            catch { }
-        });
-
-        menu.Opened += (_, _) =>
-        {
-            try { pasteItem.IsEnabled = System.Windows.Clipboard.ContainsFileDropList(); }
-            catch { pasteItem.IsEnabled = false; }
-        };
-        menu.Items.Add(pasteItem);
-
-        // New -> Folder / Text Document
-        var newParent = MakeItem(L10n.Tr("新建", "新增", "New"), null);
-        newParent.Items.Add(MakeItem(L10n.Tr("文件夹", "資料夾", "Folder"), () =>
-        {
-            try
-            {
-                string folderPath = GetUniqueDesktopPath(desktopDir, L10n.Tr("新建文件夹", "新增資料夾", "New Folder"), isDir: true);
-                Directory.CreateDirectory(folderPath);
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = explorerExe,
-                    Arguments = $"\"{folderPath}\"",
-                    UseShellExecute = true
-                });
-            }
-            catch { }
-        }));
-        newParent.Items.Add(MakeItem(L10n.Tr("文本文档 (.txt)", "文字文件 (.txt)", "Text Document (.txt)"), () =>
-        {
-            try
-            {
-                string txtPath = GetUniqueDesktopPath(desktopDir, L10n.Tr("新建文本文档.txt", "新增文字文件.txt", "New Text Document.txt"), isDir: false);
-                File.WriteAllText(txtPath, string.Empty);
-                Process.Start(new ProcessStartInfo { FileName = txtPath, UseShellExecute = true });
-            }
-            catch { }
-        }));
-        menu.Items.Add(newParent);
-
-        menu.Items.Add(MakeItem(L10n.Tr("刷新", "重新整理", "Refresh"), onRefresh));
-        menu.Items.Add(new System.Windows.Controls.Separator { Background = new SolidColorBrush(Color.FromRgb(45, 50, 62)) });
-
-        menu.Items.Add(MakeItem(L10n.Tr("切换扬声器静音", "切換揚聲器靜音", "Toggle Speaker Mute"), onToggleSpeaker));
-        menu.Items.Add(MakeItem(L10n.Tr("切换麦克风闭麦", "切換麥克風閉麥", "Toggle Microphone Mute"), onToggleMic));
-        menu.Items.Add(new System.Windows.Controls.Separator { Background = new SolidColorBrush(Color.FromRgb(45, 50, 62)) });
-
-        menu.Items.Add(MakeItem(L10n.Tr("属性（显示设置）", "內容（顯示設定）", "Properties (Display Settings)"), () =>
-        {
-            try { Process.Start(new ProcessStartInfo { FileName = "ms-settings:display", UseShellExecute = true }); }
-            catch { }
-        }));
-        menu.Items.Add(MakeItem(L10n.Tr("StageShield 设置…", "StageShield 設定…", "StageShield Settings…"), onOpenSettings));
-        menu.Items.Add(MakeItem(L10n.Tr("退出演讲模式", "退出簡報模式", "Exit Presentation Mode"), onExitPresentation));
-        return menu;
-    }
-
-    private static string GetUniqueDesktopPath(string dir, string baseName, bool isDir)
-    {
-        string candidate = Path.Combine(dir, baseName);
-        if (!File.Exists(candidate) && !Directory.Exists(candidate))
-            return candidate;
-
-        string stem = isDir ? baseName : Path.GetFileNameWithoutExtension(baseName);
-        string ext = isDir ? string.Empty : Path.GetExtension(baseName);
-        for (int i = 2; i < 1000; i++)
-        {
-            string next = Path.Combine(dir, $"{stem} ({i}){ext}");
-            if (!File.Exists(next) && !Directory.Exists(next))
-                return next;
-        }
-        return Path.Combine(dir, $"{stem}_{Guid.NewGuid():N}{ext}");
-    }
-
-    private static void CopyDirectoryRecursive(string sourceDir, string targetDir)
-    {
-        Directory.CreateDirectory(targetDir);
-        foreach (var file in Directory.GetFiles(sourceDir))
-            File.Copy(file, Path.Combine(targetDir, Path.GetFileName(file)), overwrite: false);
-        foreach (var sub in Directory.GetDirectories(sourceDir))
-            CopyDirectoryRecursive(sub, Path.Combine(targetDir, Path.GetFileName(sub)));
-    }
-
     public void Hide()
     {
         foreach (var w in _curtains)
@@ -562,13 +385,13 @@ public static class TaskbarClutterController
     private const string SearchKey = @"Software\Microsoft\Windows\CurrentVersion\Search";
     private const string ExplorerAdvKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
     private const string PeopleKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\People";
-    private const string FeedsKey = @"Software\Microsoft\Windows\CurrentVersion\Feeds";
 
     private static readonly List<Window> WidgetMasks = new();
-    private static DateTimeOffset _lastHeavyWatchdog = DateTimeOffset.MinValue;
+    private static int _generation;
 
     public static void Apply(PresentationSnapshot snapshot)
     {
+        int gen = ++_generation;
         CloseMasks();
 
         snapshot.DidCleanTaskbarClutter = true;
@@ -576,82 +399,20 @@ public static class TaskbarClutterController
         snapshot.PreviousShowTaskView = ReadDword(ExplorerAdvKey, "ShowTaskViewButton");
         snapshot.PreviousShowCopilot = ReadDword(ExplorerAdvKey, "ShowCopilotButton");
         snapshot.PreviousTaskbarChat = ReadDword(ExplorerAdvKey, "TaskbarMn");
-        snapshot.PreviousTaskbarWidgets = ReadDword(ExplorerAdvKey, "TaskbarDa");
         snapshot.PreviousPeopleBand = ReadDword(PeopleKey, "PeopleBand");
-        snapshot.PreviousFeedsViewMode = ReadDword(FeedsKey, "ShellFeedsTaskbarViewMode");
 
-        EnforceRegistryAndProcessState();
-        HideTrayClutterChildWindows(snapshot);
-        EnsureWin11WidgetsMaskIfNeeded();
-        _lastHeavyWatchdog = DateTimeOffset.UtcNow;
-    }
-
-    // Called continuously during Presentation Mode (both on EVENT_OBJECT_SHOW and 200ms sweep) so Weather/News & Interests can NEVER respawn!
-    public static void EnforceContinuous(PresentationSnapshot snapshot)
-    {
-        if (!snapshot.DidCleanTaskbarClutter) return;
-
-        // 1. Ultra-fast (<0.1ms) Win32 child HWND sweep — immediately re-hides Windows 10/11 bottom-right Weather/Feeds if Explorer re-shows it
-        if (HideTrayClutterChildWindows(snapshot))
-            SettingsStore.SaveSnapshot(snapshot);
-
-        // 2. Throttled (every 1.2s) registry + Widgets.exe + UIAutomation mask watchdog in case Feeds/Widgets service resets its registry flag
-        var now = DateTimeOffset.UtcNow;
-        if ((now - _lastHeavyWatchdog).TotalMilliseconds < 1200) return;
-        _lastHeavyWatchdog = now;
-
-        bool regResetDetected =
-            (ReadDword(SearchKey, "SearchboxTaskbarMode") is int s && s != 0) ||
-            (ReadDword(FeedsKey, "ShellFeedsTaskbarViewMode") is int f && f != 2) ||
-            (ReadDword(ExplorerAdvKey, "TaskbarDa") is int w && w != 0);
-
-        if (regResetDetected)
-            EnforceRegistryAndProcessState();
-        else
-            KillProcessByName("Widgets");
-
-        EnsureWin11WidgetsMaskIfNeeded();
-
-        // Keep any existing micro-masks anchored topmost over the widget slot
-        foreach (var mask in WidgetMasks)
-        {
-            try
-            {
-                var hwnd = new WindowInteropHelper(mask).Handle;
-                if (hwnd != IntPtr.Zero)
-                    NativeWin32.SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0,
-                        NativeWin32.SwpNoMove | NativeWin32.SwpNoSize | NativeWin32.SwpNoActivate);
-            }
-            catch { }
-        }
-    }
-
-    private static void EnforceRegistryAndProcessState()
-    {
+        // Write ONLY non-UCPD taskbar keys ONCE — never poke UCPD-guarded TaskbarDa/Feeds or kill Widgets.exe!
         WriteDwordSafe(SearchKey, "SearchboxTaskbarMode", 0);
         WriteDwordSafe(ExplorerAdvKey, "ShowTaskViewButton", 0);
         WriteDwordSafe(ExplorerAdvKey, "ShowCopilotButton", 0);
         WriteDwordSafe(ExplorerAdvKey, "TaskbarMn", 0);
         WriteDwordSafe(PeopleKey, "PeopleBand", 0);
-        WriteDwordSafe(ExplorerAdvKey, "TaskbarDa", 0);
-        WriteDwordSafe(FeedsKey, "ShellFeedsTaskbarViewMode", 2);
 
         NativeWin32.BroadcastTraySettingsChanged();
-        KillProcessByName("Widgets");
-    }
 
-    private static bool HideTrayClutterChildWindows(PresentationSnapshot snapshot)
-    {
-        bool addedAny = false;
-        var trays = new List<IntPtr>();
-        IntPtr primary = NativeWin32.FindWindow("Shell_TrayWnd", null);
-        if (primary != IntPtr.Zero) trays.Add(primary);
-
-        IntPtr sec = IntPtr.Zero;
-        while ((sec = NativeWin32.FindWindowEx(IntPtr.Zero, sec, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
-            trays.Add(sec);
-
-        foreach (var tray in trays)
+        // Hide Windows 10 Search box & People child HWNDs ONCE (do NOT fight Explorer over DynamicContent HWND; static mask below covers Weather cleanly)
+        IntPtr tray = NativeWin32.FindWindow("Shell_TrayWnd", null);
+        if (tray != IntPtr.Zero)
         {
             NativeWin32.EnumChildWindows(tray, (child, _) =>
             {
@@ -659,127 +420,165 @@ public static class TaskbarClutterController
                 var sb = new StringBuilder(64);
                 NativeWin32.GetClassName(child, sb, sb.Capacity);
                 string cls = sb.ToString();
-
-                // DynamicContent* = Windows bottom-right Weather / News & Interests ("资讯和兴趣");
-                // TrayDummySearchControl = Taskbar Search box; PeopleBand = Taskbar People icon
                 if (cls.Equals("TrayDummySearchControl", StringComparison.OrdinalIgnoreCase) ||
-                    cls.StartsWith("DynamicContent", StringComparison.OrdinalIgnoreCase) ||
-                    cls.Contains("Feeds", StringComparison.OrdinalIgnoreCase) ||
                     cls.Equals("PeopleBand", StringComparison.OrdinalIgnoreCase))
                 {
                     NativeWin32.ShowWindow(child, NativeWin32.SwHide);
                     long h = child.ToInt64();
                     if (!snapshot.HiddenTrayChildHandles.Contains(h))
-                    {
                         snapshot.HiddenTrayChildHandles.Add(h);
-                        addedAny = true;
-                    }
                 }
                 return true;
             }, IntPtr.Zero);
         }
 
-        // Also dismiss any floating News & Interests / Feeds popup flyout window if it tried to open
-        IntPtr feedsFlyout = NativeWin32.FindWindow("Windows.UI.Core.CoreWindow", "资讯和兴趣");
-        if (feedsFlyout != IntPtr.Zero && NativeWin32.IsWindowVisible(feedsFlyout))
-            NativeWin32.ShowWindow(feedsFlyout, NativeWin32.SwHide);
-
-        return addedAny;
+        // One-shot background lookup after taskbar layout settles (zero UI-thread lag, zero polling!)
+        _ = ApplyStaticWeatherCoverOnceAsync(gen);
     }
 
-    private static void EnsureWin11WidgetsMaskIfNeeded()
+    private static async Task ApplyStaticWeatherCoverOnceAsync(int expectedGen)
     {
-        if (Environment.OSVersion.Version.Build < 22000) return;
-
-        // Always inspect live UIAutomation for WidgetsButton on Windows 11:
-        // If WidgetsButton is still rendered on screen (e.g. UCPD blocked TaskbarDa or Feeds service respawned it), cover its exact slot!
         try
         {
-            var trayHandles = new List<IntPtr>();
-            IntPtr primary = NativeWin32.FindWindow("Shell_TrayWnd", null);
-            if (primary != IntPtr.Zero) trayHandles.Add(primary);
+            await Task.Delay(280).ConfigureAwait(false);
+            if (expectedGen != _generation) return;
 
-            IntPtr sec = IntPtr.Zero;
-            while ((sec = NativeWin32.FindWindowEx(IntPtr.Zero, sec, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
-                trayHandles.Add(sec);
+            var found = await Task.Run(() => LocateWeatherWidgetRects()).ConfigureAwait(false);
+            if (expectedGen != _generation || found.Count == 0) return;
 
-            var liveRects = new List<(IntPtr Tray, RectBounds Bounds)>();
-            foreach (var trayHwnd in trayHandles)
+            var app = System.Windows.Application.Current;
+            if (app == null) return;
+
+            await app.Dispatcher.InvokeAsync(() =>
             {
-                try
+                if (expectedGen != _generation) return;
+                CloseMasks();
+                foreach (var (trayHwnd, wr) in found)
                 {
-                    var root = System.Windows.Automation.AutomationElement.FromHandle(trayHwnd);
-                    var cond = new System.Windows.Automation.PropertyCondition(
-                        System.Windows.Automation.AutomationElement.AutomationIdProperty, "WidgetsButton");
-                    var btn = root.FindFirst(System.Windows.Automation.TreeScope.Descendants, cond);
-                    if (btn != null && !btn.Current.IsOffscreen)
+                    Color bg = SampleTaskbarBackdrop(trayHwnd, wr);
+                    var mask = new Window
                     {
-                        var r = btn.Current.BoundingRectangle;
-                        if (!r.IsEmpty && r.Width >= 16 && r.Height >= 16 && r.Width <= 300)
-                        {
-                            liveRects.Add((trayHwnd, new RectBounds(
-                                (int)Math.Floor(r.Left),
-                                (int)Math.Floor(r.Top),
-                                (int)Math.Ceiling(r.Width),
-                                (int)Math.Ceiling(r.Height))));
-                        }
-                    }
-                }
-                catch { }
-            }
+                        WindowStyle = WindowStyle.None,
+                        ResizeMode = ResizeMode.NoResize,
+                        ShowInTaskbar = false,
+                        ShowActivated = false,
+                        AllowsTransparency = false,
+                        Background = new SolidColorBrush(bg),
+                        Topmost = true,
+                        Left = wr.X,
+                        Top = wr.Y,
+                        Width = 10,
+                        Height = 10
+                    };
 
-            if (liveRects.Count == 0)
-            {
-                if (WidgetMasks.Count > 0) CloseMasks();
-                return;
-            }
-
-            if (WidgetMasks.Count == liveRects.Count)
-            {
-                for (int i = 0; i < liveRects.Count; i++)
-                {
-                    var wr = liveRects[i].Bounds;
-                    var hwnd = new WindowInteropHelper(WidgetMasks[i]).Handle;
-                    if (hwnd != IntPtr.Zero)
+                    mask.SourceInitialized += (_, _) =>
+                    {
+                        var hwnd = new WindowInteropHelper(mask).Handle;
+                        int ex = NativeWin32.GetWindowLong(hwnd, NativeWin32.GwlExStyle);
+                        NativeWin32.SetWindowLong(hwnd, NativeWin32.GwlExStyle, ex | NativeWin32.WsExToolWindow | NativeWin32.WsExNoActivate);
                         NativeWin32.SetWindowPos(hwnd, new IntPtr(-1), wr.X, wr.Y, wr.W, wr.H, NativeWin32.SwpNoActivate);
+                    };
+                    mask.Show();
+                    WidgetMasks.Add(mask);
                 }
-                return;
-            }
-
-            CloseMasks();
-            foreach (var (trayHwnd, wr) in liveRects)
-            {
-                Color bg = SampleTaskbarBackdrop(trayHwnd, wr);
-                var mask = new Window
-                {
-                    WindowStyle = WindowStyle.None,
-                    ResizeMode = ResizeMode.NoResize,
-                    ShowInTaskbar = false,
-                    ShowActivated = false,
-                    AllowsTransparency = false,
-                    Background = new SolidColorBrush(bg),
-                    Topmost = true,
-                    Left = wr.X,
-                    Top = wr.Y,
-                    Width = 10,
-                    Height = 10
-                };
-
-                mask.SourceInitialized += (_, _) =>
-                {
-                    var hwnd = new WindowInteropHelper(mask).Handle;
-                    int ex = NativeWin32.GetWindowLong(hwnd, NativeWin32.GwlExStyle);
-                    NativeWin32.SetWindowLong(hwnd, NativeWin32.GwlExStyle, ex | NativeWin32.WsExToolWindow | NativeWin32.WsExNoActivate);
-                    NativeWin32.SetWindowPos(hwnd, new IntPtr(-1), wr.X, wr.Y, wr.W, wr.H, NativeWin32.SwpNoActivate);
-                };
-                mask.Show();
-                WidgetMasks.Add(mask);
-            }
+            });
         }
         catch { }
     }
 
     private readonly record struct RectBounds(int X, int Y, int W, int H);
+
+    private static List<(IntPtr Tray, RectBounds Bounds)> LocateWeatherWidgetRects()
+    {
+        var results = new List<(IntPtr Tray, RectBounds Bounds)>();
+        var trays = new List<IntPtr>();
+
+        IntPtr primary = NativeWin32.FindWindow("Shell_TrayWnd", null);
+        if (primary != IntPtr.Zero) trays.Add(primary);
+
+        IntPtr sec = IntPtr.Zero;
+        while ((sec = NativeWin32.FindWindowEx(IntPtr.Zero, sec, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+            trays.Add(sec);
+
+        foreach (var trayHwnd in trays)
+        {
+            bool matchedWin10Child = false;
+
+            // 1. Fast Win32 child HWND check for Windows 10 bottom-right "News and Interests" (DynamicContent*)
+            NativeWin32.EnumChildWindows(trayHwnd, (child, _) =>
+            {
+                if (!NativeWin32.IsWindowVisible(child)) return true;
+                var sb = new StringBuilder(64);
+                NativeWin32.GetClassName(child, sb, sb.Capacity);
+                string cls = sb.ToString();
+                if (cls.StartsWith("DynamicContent", StringComparison.OrdinalIgnoreCase) ||
+                    cls.Contains("Feeds", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (NativeWin32.GetWindowRect(child, out var r))
+                    {
+                        int w = r.Right - r.Left;
+                        int h = r.Bottom - r.Top;
+                        if (w >= 16 && h >= 16 && w <= 320)
+                        {
+                            results.Add((trayHwnd, new RectBounds(r.Left, r.Top, w, h)));
+                            matchedWin10Child = true;
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            }, IntPtr.Zero);
+
+            if (matchedWin10Child) continue;
+
+            // 2. One-time background UIAutomation check for Windows 11 WidgetsButton / FeedsButton
+            try
+            {
+                var root = System.Windows.Automation.AutomationElement.FromHandle(trayHwnd);
+                foreach (var autoId in new[] { "WidgetsButton", "FeedsButton" })
+                {
+                    var cond = new System.Windows.Automation.PropertyCondition(
+                        System.Windows.Automation.AutomationElement.AutomationIdProperty, autoId);
+                    var btn = root.FindFirst(System.Windows.Automation.TreeScope.Descendants, cond);
+                    if (btn != null && !btn.Current.IsOffscreen)
+                    {
+                        var r = btn.Current.BoundingRectangle;
+                        if (!r.IsEmpty && r.Width >= 16 && r.Height >= 16 && r.Width <= 320)
+                        {
+                            results.Add((trayHwnd, new RectBounds(
+                                (int)Math.Floor(r.Left),
+                                (int)Math.Floor(r.Top),
+                                (int)Math.Ceiling(r.Width),
+                                (int)Math.Ceiling(r.Height))));
+                            break;
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        return results;
+    }
+
+    public static void KeepMasksAboveTaskbar()
+    {
+        if (WidgetMasks.Count == 0) return;
+        foreach (var mask in WidgetMasks)
+        {
+            try
+            {
+                var hwnd = new WindowInteropHelper(mask).Handle;
+                if (hwnd != IntPtr.Zero)
+                {
+                    NativeWin32.SetWindowPos(
+                        hwnd, new IntPtr(-1), 0, 0, 0, 0,
+                        NativeWin32.SwpNoMove | NativeWin32.SwpNoSize | NativeWin32.SwpNoActivate);
+                }
+            }
+            catch { }
+        }
+    }
 
     private static Color SampleTaskbarBackdrop(IntPtr trayHwnd, RectBounds widgetRect)
     {
@@ -807,6 +606,7 @@ public static class TaskbarClutterController
 
     public static void Restore(PresentationSnapshot snapshot)
     {
+        _generation++;
         CloseMasks();
 
         foreach (long raw in snapshot.HiddenTrayChildHandles)
@@ -823,9 +623,7 @@ public static class TaskbarClutterController
         RestoreDwordSafe(ExplorerAdvKey, "ShowTaskViewButton", snapshot.PreviousShowTaskView);
         RestoreDwordSafe(ExplorerAdvKey, "ShowCopilotButton", snapshot.PreviousShowCopilot);
         RestoreDwordSafe(ExplorerAdvKey, "TaskbarMn", snapshot.PreviousTaskbarChat);
-        RestoreDwordSafe(ExplorerAdvKey, "TaskbarDa", snapshot.PreviousTaskbarWidgets);
         RestoreDwordSafe(PeopleKey, "PeopleBand", snapshot.PreviousPeopleBand);
-        RestoreDwordSafe(FeedsKey, "ShellFeedsTaskbarViewMode", snapshot.PreviousFeedsViewMode);
 
         snapshot.DidCleanTaskbarClutter = false;
         NativeWin32.BroadcastTraySettingsChanged();
@@ -840,16 +638,6 @@ public static class TaskbarClutterController
         WidgetMasks.Clear();
     }
 
-    private static void KillProcessByName(string name)
-    {
-        foreach (var p in Process.GetProcessesByName(name))
-        {
-            try { p.Kill(entireProcessTree: true); }
-            catch { }
-            finally { p.Dispose(); }
-        }
-    }
-
     private static int? ReadDword(string subKey, string name)
     {
         try
@@ -860,15 +648,14 @@ public static class TaskbarClutterController
         catch { return null; }
     }
 
-    private static bool WriteDwordSafe(string subKey, string name, int value)
+    private static void WriteDwordSafe(string subKey, string name, int value)
     {
         try
         {
             using var k = Registry.CurrentUser.CreateSubKey(subKey);
             k.SetValue(name, value, RegistryValueKind.DWord);
-            return true;
         }
-        catch { return false; }
+        catch { }
     }
 
     private static void RestoreDwordSafe(string subKey, string name, int? previous)
@@ -885,153 +672,18 @@ public static class TaskbarClutterController
     }
 }
 
-public static class ContextMenuPrivacyController
+public static class LegacyContextMenuRecovery
 {
     private const string BlockedExtKey = @"Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked";
 
-    // Optional AI/media promotional right-click clutter CLSIDs (Ask Copilot, Edit with Clipchamp/Photos/Paint)
-    private static readonly string[] KnownClutterGuids =
+    public static void CleanupIfNeeded(PresentationSnapshot snapshot)
     {
-        "{CB3B0003-8088-4EDE-8769-8B354AB2FF8C}",
-        "{CA6CC9F1-867A-481E-951E-A28C5E4F01EA}",
-        "{8BCF599D-B158-450F-B4C2-430932F2AF2F}",
-        "{2430F218-B743-4FD6-97BF-5C76541B4AE9}"
-    };
-
-    private static readonly string[] HandlerScopes =
-    {
-        @"*\shellex\ContextMenuHandlers",
-        @"AllFilesystemObjects\shellex\ContextMenuHandlers",
-        @"Directory\shellex\ContextMenuHandlers",
-        @"Directory\Background\shellex\ContextMenuHandlers",
-        @"Folder\shellex\ContextMenuHandlers"
-    };
-
-    private static readonly string[] VerbScopes =
-    {
-        @"*\shell",
-        @"AllFilesystemObjects\shell",
-        @"Directory\shell",
-        @"Directory\Background\shell",
-        @"Folder\shell"
-    };
-
-    // Essential native Windows verbs (Open, Copy, Paste, New, Properties, Compress/Extract, etc.) — ALWAYS preserved
-    private static readonly HashSet<string> EssentialSystemVerbs = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "open", "opennewprocess", "opennewwindow", "opennewtab", "edit", "new",
-        "explore", "find", "print", "printto", "properties", "runas", "runasuser",
-        "pintohome", "cut", "copy", "paste", "delete", "rename",
-        "extract", "extractall", "compress", "CompressedFolder", "Windows.Share", "Windows.ModernShare"
-    };
-
-    // Universal archiver signatures covering 7-Zip, WinRAR, Bandizip, NanaZip, PeaZip, WinZip, 2345好压/HaoZip, 360压缩, 快压, BreeZip, etc.
-    private static readonly string[] ArchiverKeywords =
-    {
-        "7-zip", "7zip", "7z", "winrar", "rarext", "rarlab", "bandizip", "bandisoft", "bdzshl",
-        "nanazip", "peazip", "winzip", "haozip", "2345", "360zip", "kuaizip", "breezip",
-        "izarc", "alzip", "zipfldr", "tarfldr", "archiver", "compress", "extract",
-        "压缩", "解压", "好压"
-    };
-
-    public static void Apply(PresentationSnapshot snapshot)
-    {
-        snapshot.DidCleanContextMenus = true;
-        string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        var archiverDirs = DiscoverInstalledArchiverDirectories(winDir);
-
-        // 1. Block ONLY non-archiver third-party COM ContextMenuHandlers + promotional AI/media clutter
-        try
+        if (!snapshot.DidCleanContextMenus &&
+            snapshot.AddedBlockedShellExtGuids.Count == 0 &&
+            snapshot.DisabledContextVerbs.Count == 0)
         {
-            using var blockedKey = Registry.CurrentUser.CreateSubKey(BlockedExtKey);
-            var alreadyBlocked = new HashSet<string>(blockedKey.GetValueNames(), StringComparer.OrdinalIgnoreCase);
-            var guidsToBlock = new HashSet<string>(KnownClutterGuids, StringComparer.OrdinalIgnoreCase);
-
-            foreach (var scope in HandlerScopes)
-            {
-                try
-                {
-                    using var sk = Registry.ClassesRoot.OpenSubKey(scope);
-                    if (sk == null) continue;
-                    foreach (var subName in sk.GetSubKeyNames())
-                    {
-                        // Never touch New, SendTo, Open With, or any Archiver handler subkey!
-                        if (subName.Equals("New", StringComparison.OrdinalIgnoreCase) ||
-                            subName.Equals("SendTo", StringComparison.OrdinalIgnoreCase) ||
-                            subName.Equals("Open With", StringComparison.OrdinalIgnoreCase) ||
-                            MatchesArchiverKeyword(subName))
-                        {
-                            continue;
-                        }
-
-                        string? guid = ExtractGuid(subName);
-                        if (guid == null)
-                        {
-                            using var child = sk.OpenSubKey(subName);
-                            guid = ExtractGuid(child?.GetValue(null) as string);
-                        }
-                        if (guid == null) continue;
-
-                        if (ShouldBlockThirdPartyClsid(guid, subName, winDir, archiverDirs))
-                            guidsToBlock.Add(guid);
-                    }
-                }
-                catch { }
-            }
-
-            foreach (var guid in guidsToBlock)
-            {
-                if (alreadyBlocked.Contains(guid)) continue;
-                blockedKey.SetValue(guid, "StageShield", RegistryValueKind.String);
-                snapshot.AddedBlockedShellExtGuids.Add(guid);
-            }
+            return;
         }
-        catch { }
-
-        // 2. Hide ONLY non-archiver third-party static verbs (preserving all native Windows & user Archiver verbs!)
-        foreach (var scope in VerbScopes)
-        {
-            try
-            {
-                using var crScope = Registry.ClassesRoot.OpenSubKey(scope);
-                if (crScope == null) continue;
-
-                foreach (var verb in crScope.GetSubKeyNames())
-                {
-                    if (EssentialSystemVerbs.Contains(verb) || MatchesArchiverKeyword(verb))
-                        continue;
-
-                    using var crVerb = crScope.OpenSubKey(verb);
-                    if (crVerb == null || crVerb.GetValue("LegacyDisable") != null)
-                        continue;
-
-                    // Keep native Windows verbs & user's installed archiver verbs completely untouched!
-                    if (!IsNonArchiverThirdPartyVerb(crVerb, verb, winDir, archiverDirs))
-                        continue;
-
-                    string hkcuSubPath = $@"Software\Classes\{scope}\{verb}";
-                    bool existedBefore;
-                    using (var test = Registry.CurrentUser.OpenSubKey(hkcuSubPath))
-                        existedBefore = test != null;
-
-                    using var hkcuVerb = Registry.CurrentUser.CreateSubKey(hkcuSubPath);
-                    hkcuVerb.SetValue("LegacyDisable", string.Empty, RegistryValueKind.String);
-                    snapshot.DisabledContextVerbs.Add(new ContextVerbBackupEntry
-                    {
-                        SubKeyPath = hkcuSubPath,
-                        CreatedSubKey = !existedBefore
-                    });
-                }
-            }
-            catch { }
-        }
-
-        NativeWin32.SHChangeNotify(NativeWin32.ShcneAssocChanged, NativeWin32.ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
-    }
-
-    public static void Restore(PresentationSnapshot snapshot)
-    {
-        if (!snapshot.DidCleanContextMenus) return;
 
         try
         {
@@ -1050,9 +702,7 @@ public static class ContextMenuPrivacyController
             try
             {
                 using (var k = Registry.CurrentUser.OpenSubKey(entry.SubKeyPath, writable: true))
-                {
                     k?.DeleteValue("LegacyDisable", false);
-                }
 
                 if (entry.CreatedSubKey)
                 {
@@ -1068,231 +718,6 @@ public static class ContextMenuPrivacyController
         }
         snapshot.DisabledContextVerbs.Clear();
         snapshot.DidCleanContextMenus = false;
-
-        NativeWin32.SHChangeNotify(NativeWin32.ShcneAssocChanged, NativeWin32.ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
-    }
-
-    // Dynamically discovers the installation directories of whatever compression software (.zip/.rar/.7z/.tar/.gz) is installed on this PC
-    private static List<string> DiscoverInstalledArchiverDirectories(string winDir)
-    {
-        var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        void TryAddDirFromBinaryPath(string? rawCmd)
-        {
-            var bin = ExtractFirstBinaryPath(rawCmd);
-            if (string.IsNullOrEmpty(bin)) return;
-            var dir = Path.GetDirectoryName(bin);
-            if (string.IsNullOrEmpty(dir) || dir.StartsWith(winDir, StringComparison.OrdinalIgnoreCase)) return;
-            if (dir.Split(Path.DirectorySeparatorChar).Length >= 3)
-                dirs.Add(dir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar);
-        }
-
-        // 1. Inspect user's registered file associations for .zip, .rar, .7z, .tar, .gz
-        foreach (var ext in new[] { ".zip", ".rar", ".7z", ".tar", ".gz" })
-        {
-            try
-            {
-                var progIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                using (var uc = Registry.CurrentUser.OpenSubKey($@"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\UserChoice"))
-                {
-                    if (uc?.GetValue("ProgId") is string pid && !string.IsNullOrWhiteSpace(pid))
-                        progIds.Add(pid);
-                }
-                using (var ow = Registry.CurrentUser.OpenSubKey($@"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\OpenWithProgids"))
-                {
-                    if (ow != null)
-                        foreach (var name in ow.GetValueNames())
-                            if (!string.IsNullOrWhiteSpace(name)) progIds.Add(name);
-                }
-                using (var crExt = Registry.ClassesRoot.OpenSubKey(ext))
-                {
-                    if (crExt?.GetValue(null) is string defPid && !string.IsNullOrWhiteSpace(defPid))
-                        progIds.Add(defPid);
-                    using var crOw = crExt?.OpenSubKey("OpenWithProgids");
-                    if (crOw != null)
-                        foreach (var name in crOw.GetValueNames())
-                            if (!string.IsNullOrWhiteSpace(name)) progIds.Add(name);
-                }
-
-                foreach (var pid in progIds)
-                {
-                    using var cmdKey = Registry.ClassesRoot.OpenSubKey($@"{pid}\shell\open\command");
-                    TryAddDirFromBinaryPath(cmdKey?.GetValue(null) as string);
-                }
-            }
-            catch { }
-        }
-
-        // 2. Inspect Uninstall registry for any installed archiver software (7-Zip, WinRAR, Bandizip, 2345好压, 360压缩, PeaZip, etc.)
-        var uninstallRoots = new[]
-        {
-            (Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
-            (Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
-            (Registry.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall")
-        };
-        foreach (var (hive, subPath) in uninstallRoots)
-        {
-            try
-            {
-                using var baseKey = hive.OpenSubKey(subPath);
-                if (baseKey == null) continue;
-                foreach (var name in baseKey.GetSubKeyNames())
-                {
-                    try
-                    {
-                        using var sub = baseKey.OpenSubKey(name);
-                        var disp = sub?.GetValue("DisplayName") as string ?? string.Empty;
-                        if (!MatchesArchiverKeyword(disp) && !MatchesArchiverKeyword(name)) continue;
-
-                        var loc = (sub?.GetValue("InstallLocation") as string)?.Trim().Trim('"');
-                        if (!string.IsNullOrEmpty(loc) && Directory.Exists(loc) && !loc.StartsWith(winDir, StringComparison.OrdinalIgnoreCase))
-                            dirs.Add(loc.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar);
-
-                        TryAddDirFromBinaryPath(sub?.GetValue("DisplayIcon") as string);
-                    }
-                    catch { }
-                }
-            }
-            catch { }
-        }
-
-        return dirs.ToList();
-    }
-
-    private static bool MatchesArchiverKeyword(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return false;
-        return ArchiverKeywords.Any(k => text.Contains(k, StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static bool IsBinaryFromArchiver(string binaryPath, List<string> archiverDirs)
-    {
-        if (MatchesArchiverKeyword(binaryPath)) return true;
-        if (archiverDirs.Any(d => binaryPath.StartsWith(d, StringComparison.OrdinalIgnoreCase))) return true;
-        try
-        {
-            if (File.Exists(binaryPath))
-            {
-                var info = FileVersionInfo.GetVersionInfo(binaryPath);
-                if (MatchesArchiverKeyword(info.ProductName) ||
-                    MatchesArchiverKeyword(info.FileDescription) ||
-                    MatchesArchiverKeyword(info.CompanyName))
-                {
-                    return true;
-                }
-            }
-        }
-        catch { }
-        return false;
-    }
-
-    private static bool ShouldBlockThirdPartyClsid(string guid, string subKeyName, string winDir, List<string> archiverDirs)
-    {
-        // Never block Windows' built-in New menu, SendTo menu, or Open With handlers
-        if (guid.Equals("{D969A300-E7FF-11d0-A93B-00A0C90F2719}", StringComparison.OrdinalIgnoreCase) ||
-            guid.Equals("{7BA4C740-9E81-11CF-99D3-00AA004AE837}", StringComparison.OrdinalIgnoreCase) ||
-            guid.Equals("{09799AFB-AD67-11d1-ABCD-00C04FC30936}", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        try
-        {
-            using var clsidKey = Registry.ClassesRoot.OpenSubKey($@"CLSID\{guid}");
-            var clsidDesc = clsidKey?.GetValue(null) as string;
-            if (MatchesArchiverKeyword(subKeyName) || MatchesArchiverKeyword(clsidDesc))
-                return false;
-
-            using var inproc = clsidKey?.OpenSubKey("InprocServer32");
-            var dll = ExtractFirstBinaryPath(inproc?.GetValue(null) as string);
-            if (string.IsNullOrEmpty(dll)) return false;
-
-            // Keep all native Windows shell extensions inside C:\Windows (New, Copy/Paste, native ZIP/TAR/7z, Properties, etc.)
-            if (!dll.Contains('\\') || dll.StartsWith(winDir, StringComparison.OrdinalIgnoreCase))
-                return false;
-
-            // Keep all user-installed Archiver shell extensions (7-Zip, WinRAR, Bandizip, 2345好压, 360压缩, PeaZip, etc.)
-            if (IsBinaryFromArchiver(dll, archiverDirs))
-                return false;
-
-            return true;
-        }
-        catch { return false; }
-    }
-
-    private static bool IsNonArchiverThirdPartyVerb(RegistryKey crVerb, string verbName, string winDir, List<string> archiverDirs)
-    {
-        try
-        {
-            var mui = crVerb.GetValue("MUIVerb") as string ?? (crVerb.GetValue(null) as string ?? string.Empty);
-            if (MatchesArchiverKeyword(verbName) || MatchesArchiverKeyword(mui))
-                return false;
-
-            // If MUIVerb references a native Windows system resource (e.g. @shell32.dll,-1234 or @windows.storage.dll), keep it!
-            if (mui.StartsWith("@", StringComparison.Ordinal) &&
-                (!mui.Contains('\\') || mui.Contains(winDir, StringComparison.OrdinalIgnoreCase)))
-            {
-                return false;
-            }
-
-            // Check command subkey executable
-            using var cmdKey = crVerb.OpenSubKey("command");
-            var rawCmd = cmdKey?.GetValue(null) as string;
-            var exePath = ExtractFirstBinaryPath(rawCmd);
-
-            if (!string.IsNullOrEmpty(exePath))
-            {
-                if (!exePath.Contains('\\') || exePath.StartsWith(winDir, StringComparison.OrdinalIgnoreCase))
-                    return false;
-                if (IsBinaryFromArchiver(exePath, archiverDirs))
-                    return false;
-                return true;
-            }
-
-            // Check ExplorerCommandHandler / DelegateExecute CLSID if no direct command exe
-            var handlerGuid = ExtractGuid(crVerb.GetValue("ExplorerCommandHandler") as string)
-                           ?? ExtractGuid(cmdKey?.GetValue("DelegateExecute") as string);
-            if (!string.IsNullOrEmpty(handlerGuid))
-                return ShouldBlockThirdPartyClsid(handlerGuid, verbName, winDir, archiverDirs);
-
-            // If there is no external binary outside C:\Windows, treat as native Windows verb and keep it
-            return false;
-        }
-        catch { return false; }
-    }
-
-    private static string? ExtractFirstBinaryPath(string? rawCommand)
-    {
-        if (string.IsNullOrWhiteSpace(rawCommand)) return null;
-        string s = Environment.ExpandEnvironmentVariables(rawCommand.Trim());
-        if (s.StartsWith('"'))
-        {
-            int endQuote = s.IndexOf('"', 1);
-            if (endQuote > 1) s = s.Substring(1, endQuote - 1);
-        }
-        else
-        {
-            int exeIdx = s.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
-            int dllIdx = s.IndexOf(".dll", StringComparison.OrdinalIgnoreCase);
-            int cut = exeIdx >= 0 ? exeIdx + 4 : (dllIdx >= 0 ? dllIdx + 4 : -1);
-            if (cut > 0) s = s[..cut];
-            else s = s.Split(',', ' ')[0];
-        }
-        return s.Trim().Trim('"');
-    }
-
-    private static string? ExtractGuid(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-        var s = raw.Trim();
-        int open = s.IndexOf('{');
-        int close = s.IndexOf('}');
-        if (open >= 0 && close > open && (close - open) >= 36)
-        {
-            var candidate = s.Substring(open, close - open + 1);
-            return Guid.TryParse(candidate, out Guid _) ? candidate : null;
-        }
-        return null;
     }
 }
 
@@ -1635,14 +1060,13 @@ public sealed class RealTimeWindowHook : IDisposable
 {
     private readonly NativeWin32.WinEventDelegate _proc;
     private IntPtr _hookFg;
-    private IntPtr _hookShow;
 
-    public RealTimeWindowHook(Action onWindowActivity)
+    public RealTimeWindowHook(Action<IntPtr> onForegroundWindowChanged)
     {
         _proc = (_, _, hwnd, idObject, _, _, _) =>
         {
             if (hwnd != IntPtr.Zero && idObject == 0)
-                onWindowActivity();
+                onForegroundWindowChanged(hwnd);
         };
     }
 
@@ -1650,14 +1074,19 @@ public sealed class RealTimeWindowHook : IDisposable
     {
         Stop();
         uint flags = NativeWin32.WinEventOutOfContext | NativeWin32.WinEventSkipOwnProcess;
-        _hookFg = NativeWin32.SetWinEventHook(NativeWin32.EventSystemForeground, NativeWin32.EventSystemForeground, IntPtr.Zero, _proc, 0, 0, flags);
-        _hookShow = NativeWin32.SetWinEventHook(NativeWin32.EventObjectShow, NativeWin32.EventObjectShow, IntPtr.Zero, _proc, 0, 0, flags);
+        _hookFg = NativeWin32.SetWinEventHook(
+            NativeWin32.EventSystemForeground,
+            NativeWin32.EventSystemForeground,
+            IntPtr.Zero, _proc, 0, 0, flags);
     }
 
     public void Stop()
     {
-        if (_hookFg != IntPtr.Zero) { NativeWin32.UnhookWinEvent(_hookFg); _hookFg = IntPtr.Zero; }
-        if (_hookShow != IntPtr.Zero) { NativeWin32.UnhookWinEvent(_hookShow); _hookShow = IntPtr.Zero; }
+        if (_hookFg != IntPtr.Zero)
+        {
+            NativeWin32.UnhookWinEvent(_hookFg);
+            _hookFg = IntPtr.Zero;
+        }
     }
 
     public void Dispose() => Stop();
@@ -1668,6 +1097,8 @@ public static class AppGuardController
     private static readonly int SelfPid = Environment.ProcessId;
     private static IntPtr _altBypassedHwnd = IntPtr.Zero;
     private static readonly Dictionary<string, DateTimeOffset> LastNotifyAt = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<int> VerifiedSafePids = new();
+    private static string _lastCacheSignature = string.Empty;
 
     // Core Windows Shell & OS processes that MUST NEVER be terminated or stripped from the taskbar
     private static readonly HashSet<string> ProtectedProcesses = new(StringComparer.OrdinalIgnoreCase)
@@ -1728,6 +1159,13 @@ public static class AppGuardController
         var blockedSet = ExpandBlockedSet(blockedProcesses);
         if (blockedSet.Count == 0) return notifiedEvents;
 
+        string sig = string.Join('|', blockedSet.OrderBy(s => s, StringComparer.OrdinalIgnoreCase));
+        if (!string.Equals(sig, _lastCacheSignature, StringComparison.Ordinal))
+        {
+            VerifiedSafePids.Clear();
+            _lastCacheSignature = sig;
+        }
+
         // Also match child executables inside blocked app installation folders (excluding shared OS directories)
         var blockedDirs = new List<string>();
         string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
@@ -1743,7 +1181,7 @@ public static class AppGuardController
         bool IsPidBlocked(int pid, out string matchedName)
         {
             matchedName = string.Empty;
-            if (pid <= 4 || pid == SelfPid) return false;
+            if (pid <= 4 || pid == SelfPid || VerifiedSafePids.Contains(pid)) return false;
             string procName = string.Empty;
             try
             {
@@ -1769,6 +1207,7 @@ public static class AppGuardController
                     return true;
                 }
             }
+            VerifiedSafePids.Add(pid);
             return false;
         }
 
@@ -1802,19 +1241,28 @@ public static class AppGuardController
             {
                 try
                 {
-                    if (proc.Id <= 4 || proc.Id == SelfPid) continue;
+                    int pid = proc.Id;
+                    if (pid <= 4 || pid == SelfPid || VerifiedSafePids.Contains(pid)) continue;
                     var pn = proc.ProcessName;
-                    if (IsSystemProtectedProcess(pn)) continue;
+                    if (IsSystemProtectedProcess(pn))
+                    {
+                        VerifiedSafePids.Add(pid);
+                        continue;
+                    }
 
                     bool match = blockedSet.Contains(pn);
                     if (!match && blockedDirs.Count > 0)
                     {
-                        var path = NativeWin32.TryGetProcessPath(proc.Id);
+                        var path = NativeWin32.TryGetProcessPath(pid);
                         if (!string.IsNullOrEmpty(path))
                             match = blockedDirs.Any(d => path.StartsWith(d, StringComparison.OrdinalIgnoreCase));
                     }
 
-                    if (!match) continue;
+                    if (!match)
+                    {
+                        VerifiedSafePids.Add(pid);
+                        continue;
+                    }
 
                     if (KillProcessSafely(proc))
                         RecordNotificationOnce(pn);
@@ -1832,6 +1280,7 @@ public static class AppGuardController
 
         if (_altBypassedHwnd != IntPtr.Zero && fg != _altBypassedHwnd && !altHeld)
             _altBypassedHwnd = IntPtr.Zero;
+        VerifiedSafePids.Clear();
 
         bool snapshotDirty = false;
 
@@ -1948,6 +1397,7 @@ public static class AppGuardController
     public static void RestoreWindows(PresentationSnapshot snapshot)
     {
         _altBypassedHwnd = IntPtr.Zero;
+        VerifiedSafePids.Clear();
 
         foreach (long raw in snapshot.HiddenWindowHandles)
         {
@@ -2034,7 +1484,7 @@ public static class UpdateChecker
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromMinutes(3) };
 
     public static string CurrentVersion =>
-        Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.6.0";
+        Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.7.0";
 
     public static string BundledRepoSlug
     {

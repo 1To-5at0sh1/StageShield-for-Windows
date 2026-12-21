@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "1.6.0",
+    [string]$Version = "1.7.0",
     [string]$GitHubRepo = "1To-5at0sh1/StageShield-for-Windows",
     [switch]$SelfContained
 )

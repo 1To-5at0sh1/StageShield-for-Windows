@@ -74,7 +74,6 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
     public string? LatestExeDownloadUrl => _latestExeDownloadUrl;
 
     public event Action? StateChanged;
-    public event Action? OpenSettingsRequested;
     public event Action<string>? BlockedAppIntercepted;
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -101,10 +100,16 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
         RebuildAppRules();
         SyncAudioStates();
 
-        _guardTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _guardTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(650) };
         _guardTimer.Tick += (_, _) => RunGuardPass();
 
-        _windowHook = new RealTimeWindowHook(RunGuardPass);
+        _windowHook = new RealTimeWindowHook(_ =>
+        {
+            if (!IsPresenting) return;
+            if (Settings.CleanTaskbarWidgets)
+                TaskbarClutterController.KeepMasksAboveTaskbar();
+            RunGuardPass();
+        });
 
         _hotKeys = new GlobalHotKeyManager(HandleHotKey);
         _hotKeys.RegisterAll(Settings);
@@ -119,9 +124,6 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
     private void RunGuardPass()
     {
         if (!IsPresenting) return;
-        if (Settings.CleanTaskbarWidgets)
-            TaskbarClutterController.EnforceContinuous(Snapshot);
-
         var intercepted = AppGuardController.Enforce(
             Settings.BlockedProcesses,
             InstalledApps,
@@ -305,26 +307,14 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
             Settings.TargetDisplayName,
             Settings.PresentationBgColor,
             Settings.ShowAllowedDesktopIcons,
-            Settings.CleanContextMenus,
             Settings.AllowedProcesses,
-            InstalledApps,
-            onRefreshDesktop: () =>
-            {
-                RescanInstalledApps(seedIfFirstRun: false);
-                if (IsPresenting && Settings.SolidPresentationWallpaper)
-                    ShowCleanDesktopCurtain();
-            },
-            onToggleSpeaker: ToggleSpeakerMute,
-            onToggleMic: ToggleMicMute,
-            onOpenSettings: () => OpenSettingsRequested?.Invoke(),
-            onExitPresentation: ExitPresentation);
+            InstalledApps);
     }
 
     public void EnterPresentation()
     {
         if (IsPresenting) return;
         SaveSettings();
-        RescanInstalledApps(seedIfFirstRun: false);
 
         Snapshot = new PresentationSnapshot
         {
@@ -365,11 +355,6 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
         if (Settings.HideExplorerRecents || Settings.ClearRecentJumpList)
             ExplorerPrivacyController.Apply(Settings.HideExplorerRecents, Settings.ClearRecentJumpList);
 
-        if (Settings.CleanContextMenus)
-        {
-            ContextMenuPrivacyController.Apply(Snapshot);
-            SettingsStore.SaveSnapshot(Snapshot);
-        }
 
         if (Settings.EnableFocusDnd)
             FocusModeController.SetToastEnabled(0);
@@ -414,7 +399,7 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
     {
         AppGuardController.RestoreWindows(Snapshot);
         TaskbarClutterController.Restore(Snapshot);
-        ContextMenuPrivacyController.Restore(Snapshot);
+        LegacyContextMenuRecovery.CleanupIfNeeded(Snapshot);
         _curtains.Hide();
 
         if (Snapshot.PreviousDesktopIconsVisible.HasValue)

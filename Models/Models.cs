@@ -120,7 +120,7 @@ public sealed class ContextVerbBackupEntry
 
 public sealed class AppSettings
 {
-    public int SchemaVersion { get; set; } = 150;
+    public int SchemaVersion { get; set; } = 170;
 
     public AppLanguage Language { get; set; } = AppLanguage.System;
     public bool LaunchAtStartup { get; set; } = false;
@@ -162,7 +162,6 @@ public sealed class AppSettings
     // Explorer, Context Menu & Focus
     public bool HideExplorerRecents { get; set; } = true;
     public bool ClearRecentJumpList { get; set; } = false;
-    public bool CleanContextMenus { get; set; } = true;
     public bool EnableFocusDnd { get; set; } = true;
 
     // Global Hotkeys
@@ -258,11 +257,10 @@ public static class SettingsStore
                 loaded.ShowAllowedDesktopIcons = true;
                 loaded.BlockedProcesses.RemoveAll(p => p.Equals("explorer", StringComparison.OrdinalIgnoreCase));
             }
-            if (loaded.SchemaVersion < 150)
+            if (loaded.SchemaVersion < 170)
             {
                 loaded.CleanTaskbarWidgets = true;
-                loaded.CleanContextMenus = true;
-                loaded.SchemaVersion = 150;
+                loaded.SchemaVersion = 170;
                 migrated = true;
             }
             if (migrated) Save(loaded);
