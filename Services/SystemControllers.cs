@@ -404,20 +404,170 @@ public static class StartupController
     }
 }
 
+
+public static class InstalledAppsScanner
+{
+    private static readonly string[] IgnoredKeywords =
+    {
+        "uninstall", "unins0", "setup", "installer", "update", "updater",
+        "redist", "vcredist", "crashpad", "helper", "service", "daemon",
+        "elevate", "launcher_helper", "readme", "website", "license"
+    };
+
+    public static List<InstalledAppEntry> ScanInstalledApps()
+    {
+        var map = new Dictionary<string, InstalledAppEntry>(StringComparer.OrdinalIgnoreCase);
+
+        void TryAdd(string? exePath, string? displayName)
+        {
+            if (string.IsNullOrWhiteSpace(exePath)) return;
+            exePath = exePath.Trim().Trim('"');
+            if (!exePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return;
+
+            string procName = Path.GetFileNameWithoutExtension(exePath);
+            if (string.IsNullOrWhiteSpace(procName) || procName.Length < 2) return;
+
+            string lowerProc = procName.ToLowerInvariant();
+            string lowerDisp = (displayName ?? string.Empty).ToLowerInvariant();
+            if (IgnoredKeywords.Any(k => lowerProc.Contains(k) || lowerDisp.Contains(k))) return;
+
+            string lowerPath = exePath.ToLowerInvariant();
+            if (lowerPath.Contains(@"\windows\system32\") &&
+                !lowerProc.Equals("notepad", StringComparison.OrdinalIgnoreCase) &&
+                !lowerProc.Equals("mspaint", StringComparison.OrdinalIgnoreCase) &&
+                !lowerProc.Equals("calc", StringComparison.OrdinalIgnoreCase))
+                return;
+
+            string friendly = string.IsNullOrWhiteSpace(displayName) ? procName : displayName.Trim();
+            if (!map.ContainsKey(procName))
+            {
+                map[procName] = new InstalledAppEntry
+                {
+                    ProcessName = procName,
+                    DisplayName = friendly,
+                    ExePath = exePath
+                };
+            }
+        }
+
+        // 1. Scan currently running GUI processes
+        foreach (var p in Process.GetProcesses())
+        {
+            try
+            {
+                if (p.Id == Environment.ProcessId || p.MainWindowHandle == IntPtr.Zero) continue;
+                string? path = p.MainModule?.FileName;
+                string friendly = p.ProcessName;
+                try
+                {
+                    if (!string.IsNullOrEmpty(path))
+                    {
+                        var desc = FileVersionInfo.GetVersionInfo(path).FileDescription;
+                        if (!string.IsNullOrWhiteSpace(desc)) friendly = desc;
+                    }
+                }
+                catch { }
+                TryAdd(path, friendly);
+            }
+            catch { }
+            finally { p.Dispose(); }
+        }
+
+        // 2. Scan Start Menu & Desktop shortcuts (.lnk) via late-bound WScript.Shell (zero NuGet deps)
+        try
+        {
+            var shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType != null)
+            {
+                dynamic? shell = Activator.CreateInstance(shellType);
+                if (shell != null)
+                {
+                    var roots = new[]
+                    {
+                        Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+                        Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
+                        Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                        Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)
+                    };
+
+                    foreach (var root in roots.Where(Directory.Exists))
+                    {
+                        IEnumerable<string> links;
+                        try { links = Directory.EnumerateFiles(root, "*.lnk", SearchOption.AllDirectories); }
+                        catch { continue; }
+
+                        foreach (var lnk in links)
+                        {
+                            try
+                            {
+                                dynamic shortcut = shell.CreateShortcut(lnk);
+                                string target = shortcut.TargetPath ?? string.Empty;
+                                string name = Path.GetFileNameWithoutExtension(lnk);
+                                TryAdd(target, name);
+                            }
+                            catch { }
+                        }
+                    }
+                    Marshal.ReleaseComObject(shell);
+                }
+            }
+        }
+        catch { }
+
+        // 3. Scan Registry Uninstall keys for DisplayIcon executable paths
+        var regRoots = new[]
+        {
+            (Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (Registry.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall")
+        };
+
+        foreach (var (hive, subPath) in regRoots)
+        {
+            try
+            {
+                using var baseKey = hive.OpenSubKey(subPath);
+                if (baseKey == null) continue;
+                foreach (var name in baseKey.GetSubKeyNames())
+                {
+                    try
+                    {
+                        using var sub = baseKey.OpenSubKey(name);
+                        var disp = sub?.GetValue("DisplayName") as string;
+                        var icon = sub?.GetValue("DisplayIcon") as string;
+                        if (string.IsNullOrWhiteSpace(disp) || string.IsNullOrWhiteSpace(icon)) continue;
+                        var exe = icon.Split(',')[0].Trim().Trim('"');
+                        TryAdd(exe, disp);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
+        return map.Values
+            .OrderBy(a => a.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+    }
+}
+
 public static class AppGuardController
 {
     private static readonly int SelfPid = Environment.ProcessId;
 
-    public static void Enforce(
+    public static List<string> Enforce(
         IEnumerable<string> blockedProcesses,
         BlockStrategy strategy,
         bool filterTaskbar,
         PresentationSnapshot snapshot)
     {
-        var blockedSet = new HashSet<string>(
-            blockedProcesses.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()),
-            StringComparer.OrdinalIgnoreCase);
-        if (blockedSet.Count == 0) return;
+        var blockedEvents = new List<string>();
+        var blockedList = blockedProcesses
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => p.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (blockedList.Count == 0) return blockedEvents;
 
         bool altHeld = (NativeWin32.GetAsyncKeyState(0x12) & 0x8000) != 0;
 
@@ -426,12 +576,18 @@ public static class AppGuardController
             try
             {
                 if (proc.Id == SelfPid) continue;
-                if (!blockedSet.Contains(proc.ProcessName)) continue;
+                var pn = proc.ProcessName;
+                if (!blockedList.Any(b => string.Equals(pn, b, StringComparison.OrdinalIgnoreCase)))
+                    continue;
 
                 if (strategy == BlockStrategy.StrictClean)
                 {
-                    if (!proc.CloseMainWindow())
+                    try
+                    {
                         proc.Kill(entireProcessTree: false);
+                        blockedEvents.Add(pn);
+                    }
+                    catch { }
                     continue;
                 }
 
@@ -468,6 +624,7 @@ public static class AppGuardController
             catch { }
             finally { proc.Dispose(); }
         }
+        return blockedEvents;
     }
 
     public static void RestoreWindows(PresentationSnapshot snapshot)
@@ -565,7 +722,7 @@ public static class UpdateChecker
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(10) };
 
     public static string CurrentVersion =>
-        Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.1.0";
+        Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.2.0";
 
     public static string BundledRepoSlug
     {

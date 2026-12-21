@@ -179,21 +179,28 @@
                                 <Grid Margin="0,0,0,8">
                                     <TextBlock x:Name="LblAppRules" Text="App Shield Rules (Green = Allowed, Red = Blocked)" FontSize="14" FontWeight="SemiBold"/>
                                 </Grid>
-                                <Grid Margin="0,0,0,10">
+                                <Grid Margin="0,0,0,4">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="8"/>
                                         <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="8"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="TxtAddProcess" Grid.Column="0" Background="#14161B" Foreground="#F3F4F6" BorderBrush="#333845" Padding="8,5"/>
-                                    <Button x:Name="BtnAddProcess" Grid.Column="2" Content="+ Block Process" Style="{StaticResource ActionBtn}" Click="OnAddProcess"/>
+                                    <TextBox x:Name="TxtAddProcess" Grid.Column="0" Background="#14161B" Foreground="#F3F4F6" BorderBrush="#333845" Padding="8,5"
+                                             TextChanged="OnSearchAppChanged" KeyDown="OnSearchAppKeyDown"/>
+                                    <Button x:Name="BtnAddProcess" Grid.Column="2" Content="+ Block App" Style="{StaticResource ActionBtn}" Click="OnAddProcess"/>
+                                    <Button x:Name="BtnRescanApps" Grid.Column="4" Content="Rescan" Style="{StaticResource SecondaryBtn}" Click="OnRescanApps"/>
                                 </Grid>
+                                <ListBox x:Name="AppSuggestionsList" Visibility="Collapsed" MaxHeight="145" Margin="0,0,0,8"
+                                         Background="#161922" BorderBrush="#3B82F6" BorderThickness="1" Foreground="#F3F4F6"
+                                         DisplayMemberPath="SearchLabel" SelectionChanged="OnSuggestionPicked"/>
                                 <ItemsControl x:Name="AppRulesList">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <Border BorderBrush="#262A34" BorderThickness="0,0,0,1" Padding="4,6">
                                                 <Grid>
-                                                    <TextBlock Text="{Binding DisplayName}" Foreground="#E5E7EB" FontSize="13" VerticalAlignment="Center"/>
+                                                    <TextBlock Text="{Binding RowLabel}" Foreground="#E5E7EB" FontSize="13" VerticalAlignment="Center"/>
                                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                                         <Button Tag="{Binding}" Click="OnToggleAppRule" Cursor="Hand" Padding="10,4" Margin="0,0,6,0">
                                                             <Button.Style>
@@ -343,7 +350,7 @@
             <Grid>
                 <TextBlock x:Name="TxtInspector" Text="Hover any option for details."
                            Foreground="#9CA3AF" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                <TextBlock x:Name="TxtVersionFooter" Text="StageShield for Windows v1.1.0"
+                <TextBlock x:Name="TxtVersionFooter" Text="StageShield for Windows v1.2.0"
                            Foreground="#6B7280" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"/>
             </Grid>
         </Border>

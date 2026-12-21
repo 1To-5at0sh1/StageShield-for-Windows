@@ -23,6 +23,7 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
     public AppSettings Settings { get; }
     public PresentationSnapshot Snapshot { get; private set; }
     public ObservableCollection<AppRuleItem> AppRules { get; } = new();
+    public List<InstalledAppEntry> InstalledApps { get; private set; } = new();
     public ObservableCollection<DisplayInfo> Displays { get; } = new();
     public ObservableCollection<AudioDeviceInfo> OutputDevices { get; } = new();
     public ObservableCollection<AudioDeviceInfo> InputDevices { get; } = new();
@@ -70,6 +71,7 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
     public string? LatestReleaseUrl => _latestReleaseUrl;
 
     public event Action? StateChanged;
+    public event Action<string>? BlockedAppIntercepted;
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public PresentationEngine()
@@ -90,14 +92,20 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
         }
 
         RefreshHardwareLists();
+        RescanInstalledApps(seedIfFirstRun: !Settings.HasInitializedInstalledApps);
         RebuildAppRules();
         SyncAudioStates();
 
-        _guardTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+        _guardTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
         _guardTimer.Tick += (_, _) =>
         {
             if (IsPresenting)
-                AppGuardController.Enforce(Settings.BlockedProcesses, Settings.Strategy, Settings.FilterTaskbarToAllowedApps, Snapshot);
+                var intercepted = AppGuardController.Enforce(Settings.BlockedProcesses, Settings.Strategy, Settings.FilterTaskbarToAllowedApps, Snapshot);
+                if (intercepted.Count > 0)
+                {
+                    var names = string.Join(", ", intercepted.Distinct(StringComparer.OrdinalIgnoreCase));
+                    BlockedAppIntercepted?.Invoke(L10n.Tr($"已拦截封锁应用：{names}", $"已攔截封鎖應用：{names}", $"Blocked app prevented: {names}"));
+                }
         };
 
         _hotKeys = new GlobalHotKeyManager(HandleHotKey);
@@ -140,13 +148,51 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
         foreach (var i in CoreAudioController.ListDevices(EDataFlow.Capture)) InputDevices.Add(i);
     }
 
+    public void RescanInstalledApps(bool seedIfFirstRun)
+    {
+        InstalledApps = InstalledAppsScanner.ScanInstalledApps();
+        foreach (var app in InstalledApps)
+        {
+            if (!Settings.AppDisplayNames.ContainsKey(app.ProcessName))
+                Settings.AppDisplayNames[app.ProcessName] = app.DisplayName;
+        }
+
+        if (seedIfFirstRun)
+        {
+            Settings.AllowedProcesses.Clear();
+            Settings.BlockedProcesses.Clear();
+            foreach (var app in InstalledApps)
+            {
+                if (AppSettings.KnownBlockedSeeds.Contains(app.ProcessName))
+                    Settings.BlockedProcesses.Add(app.ProcessName);
+                else if (AppSettings.KnownAllowedSeeds.Contains(app.ProcessName))
+                    Settings.AllowedProcesses.Add(app.ProcessName);
+            }
+            Settings.HasInitializedInstalledApps = true;
+            SaveSettings();
+        }
+    }
+
+    public void AddOrBlockInstalledApp(InstalledAppEntry entry)
+    {
+        if (string.IsNullOrWhiteSpace(entry.ProcessName)) return;
+        Settings.AppDisplayNames[entry.ProcessName] = entry.DisplayName;
+        if (!Settings.BlockedProcesses.Any(p => string.Equals(p, entry.ProcessName, StringComparison.OrdinalIgnoreCase)))
+        {
+            Settings.AllowedProcesses.RemoveAll(p => string.Equals(p, entry.ProcessName, StringComparison.OrdinalIgnoreCase));
+            Settings.BlockedProcesses.Add(entry.ProcessName);
+            SaveSettings();
+            RebuildAppRules();
+        }
+    }
+
     public void RebuildAppRules()
     {
         AppRules.Clear();
         foreach (var p in Settings.BlockedProcesses.Distinct(StringComparer.OrdinalIgnoreCase))
-            AppRules.Add(new AppRuleItem { ProcessName = p, DisplayName = p, IsAllowed = false });
+            AppRules.Add(new AppRuleItem { ProcessName = p, DisplayName = Settings.AppDisplayNames.TryGetValue(p, out var dn) ? dn : p, IsAllowed = false });
         foreach (var p in Settings.AllowedProcesses.Distinct(StringComparer.OrdinalIgnoreCase))
-            AppRules.Add(new AppRuleItem { ProcessName = p, DisplayName = p, IsAllowed = true });
+            AppRules.Add(new AppRuleItem { ProcessName = p, DisplayName = Settings.AppDisplayNames.TryGetValue(p, out var dn) ? dn : p, IsAllowed = true });
     }
 
     public void ToggleAppRule(AppRuleItem item)
@@ -257,7 +303,12 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
         if (Settings.MuteMicOnPresent)
             CoreAudioController.SetMute(EDataFlow.Capture, true);
 
-        AppGuardController.Enforce(Settings.BlockedProcesses, Settings.Strategy, Settings.FilterTaskbarToAllowedApps, Snapshot);
+        var intercepted = AppGuardController.Enforce(Settings.BlockedProcesses, Settings.Strategy, Settings.FilterTaskbarToAllowedApps, Snapshot);
+                if (intercepted.Count > 0)
+                {
+                    var names = string.Join(", ", intercepted.Distinct(StringComparer.OrdinalIgnoreCase));
+                    BlockedAppIntercepted?.Invoke(L10n.Tr($"已拦截封锁应用：{names}", $"已攔截封鎖應用：{names}", $"Blocked app prevented: {names}"));
+                }
         SettingsStore.SaveSnapshot(Snapshot);
 
         _guardTimer.Start();

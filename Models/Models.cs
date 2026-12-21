@@ -21,15 +21,15 @@ public enum DisplayScope
 
 public enum BlockStrategy
 {
-    StrictClean,        // Close/quit blocked apps + guard against accidental launch
-    KeepRunning,        // Keep alive; minimize/hide immediately on focus (Alt bypass)
+    StrictClean,         // Force-close/quit blocked apps + block accidental launches immediately
+    KeepRunning,         // Keep alive; minimize/hide immediately on focus (Alt bypass)
     ScreenShareInvisible // WDA_EXCLUDEFROMCAPTURE: visible locally, invisible on Zoom/Teams/Meet
 }
 
 public sealed class HotKeyCombo
 {
-    public uint Modifiers { get; set; } // Win32 MOD_* flags (MOD_ALT=1, MOD_CONTROL=2, MOD_SHIFT=4, MOD_WIN=8)
-    public uint VirtualKey { get; set; } // Win32 VK_*
+    public uint Modifiers { get; set; }
+    public uint VirtualKey { get; set; }
 
     public bool IsEmpty => VirtualKey == 0;
 
@@ -50,12 +50,29 @@ public sealed class HotKeyCombo
         !IsEmpty && !other.IsEmpty && Modifiers == other.Modifiers && VirtualKey == other.VirtualKey;
 }
 
+public sealed class InstalledAppEntry
+{
+    public string ProcessName { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string ExePath { get; set; } = string.Empty;
+
+    public string SearchLabel => string.Equals(DisplayName, ProcessName, StringComparison.OrdinalIgnoreCase)
+        ? ProcessName
+        : $"{DisplayName} ({ProcessName})";
+
+    public override string ToString() => SearchLabel;
+}
+
 public sealed class AppRuleItem : INotifyPropertyChanged
 {
     private bool _isAllowed;
 
     public string ProcessName { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;
+
+    public string RowLabel => string.Equals(DisplayName, ProcessName, StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(DisplayName)
+        ? ProcessName
+        : $"{DisplayName}  ({ProcessName})";
 
     public bool IsAllowed
     {
@@ -116,12 +133,14 @@ public sealed class AppSettings
     public bool ShowAllowedDesktopIcons { get; set; } = true;
     public string PresentationBgColor { get; set; } = "#0B0D12";
 
-    // Apps & Taskbar
-    public BlockStrategy Strategy { get; set; } = BlockStrategy.ScreenShareInvisible;
+    // Apps & Taskbar — default StrictClean so blocked apps are genuinely prevented from launching
+    public BlockStrategy Strategy { get; set; } = BlockStrategy.StrictClean;
     public bool FilterTaskbarToAllowedApps { get; set; } = true;
     public bool AutoHideTaskbar { get; set; } = false;
-    public List<string> AllowedProcesses { get; set; } = DefaultAllowedProcesses();
-    public List<string> BlockedProcesses { get; set; } = DefaultBlockedProcesses();
+    public bool HasInitializedInstalledApps { get; set; } = false;
+    public List<string> AllowedProcesses { get; set; } = new();
+    public List<string> BlockedProcesses { get; set; } = new();
+    public Dictionary<string, string> AppDisplayNames { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     // Audio
     public bool MuteSpeakersOnPresent { get; set; } = false;
@@ -139,21 +158,21 @@ public sealed class AppSettings
     public bool EnableFocusDnd { get; set; } = true;
 
     // Global Hotkeys
-    public HotKeyCombo TogglePresentationKey { get; set; } = new() { Modifiers = 0x0002 | 0x0004, VirtualKey = (uint)System.Windows.Forms.Keys.P }; // Ctrl+Shift+P
-    public HotKeyCombo ToggleMicMuteKey { get; set; } = new() { Modifiers = 0x0002 | 0x0004, VirtualKey = (uint)System.Windows.Forms.Keys.M };      // Ctrl+Shift+M
-    public HotKeyCombo ToggleSpeakerMuteKey { get; set; } = new() { Modifiers = 0x0002 | 0x0004, VirtualKey = (uint)System.Windows.Forms.Keys.S };  // Ctrl+Shift+S
+    public HotKeyCombo TogglePresentationKey { get; set; } = new() { Modifiers = 0x0002 | 0x0004, VirtualKey = (uint)System.Windows.Forms.Keys.P };
+    public HotKeyCombo ToggleMicMuteKey { get; set; } = new() { Modifiers = 0x0002 | 0x0004, VirtualKey = (uint)System.Windows.Forms.Keys.M };
+    public HotKeyCombo ToggleSpeakerMuteKey { get; set; } = new() { Modifiers = 0x0002 | 0x0004, VirtualKey = (uint)System.Windows.Forms.Keys.S };
 
-    public static List<string> DefaultAllowedProcesses() => new()
+    public static readonly HashSet<string> KnownAllowedSeeds = new(StringComparer.OrdinalIgnoreCase)
     {
         "POWERPNT", "chrome", "msedge", "firefox", "brave", "Code", "WindowsTerminal",
-        "Acrobat", "SumatraPDF", "Obsidian", "Notion", "Zoom", "Teams", "explorer"
+        "Acrobat", "SumatraPDF", "Obsidian", "Notion", "Zoom", "Teams", "ms-teams", "wps", "wpp"
     };
 
-    public static List<string> DefaultBlockedProcesses() => new()
+    public static readonly HashSet<string> KnownBlockedSeeds = new(StringComparer.OrdinalIgnoreCase)
     {
-        "WeChat", "Weixin", "QQ", "TIM", "Telegram", "WhatsApp", "Discord", "Slack",
+        "WeChat", "Weixin", "WeChatApp", "QQ", "TIM", "Telegram", "WhatsApp", "Discord", "Slack",
         "OUTLOOK", "olk", "HxOutlook", "PhoneExperienceHost", "Photos", "Microsoft.Photos",
-        "notepad", "StickyNotes", "OneNote", "DingTalk", "Feishu", "Lark"
+        "notepad", "StickyNotes", "OneNote", "DingTalk", "Feishu", "Lark", "AliIM", "WXWork"
     };
 }
 

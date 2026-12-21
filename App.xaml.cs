@@ -30,6 +30,8 @@ public partial class App : Application
 
         _engine = new PresentationEngine();
         _engine.StateChanged += UpdateTrayIcon;
+        _engine.BlockedAppIntercepted += msg => Dispatcher.Invoke(() =>
+            _trayIcon?.ShowBalloonTip(2500, "StageShield", msg, ToolTipIcon.Warning));
 
         _trayIcon = new NotifyIcon
         {
