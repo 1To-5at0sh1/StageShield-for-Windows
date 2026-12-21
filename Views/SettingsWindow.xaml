@@ -85,6 +85,19 @@
             <TabItem x:Name="TabGeneral" Header="General">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="6,8">
+                        <Border x:Name="GenPresentCard" Style="{StaticResource CardBorder}">
+                            <Grid>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse x:Name="GenStatusDot" Width="11" Height="11" Fill="#6B7280" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                    <StackPanel>
+                                        <TextBlock x:Name="LblGenPresentTitle" Text="Presentation Mode" FontSize="14" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="LblGenPresentSub" Text="Normal Mode" FontSize="12" Foreground="#9CA3AF" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </StackPanel>
+                                <Button x:Name="BtnGenTogglePresent" Content="Start Presentation" Style="{StaticResource ActionBtn}"
+                                        HorizontalAlignment="Right" VerticalAlignment="Center" Padding="16,7" Click="OnTogglePresentationFromSettings"/>
+                            </Grid>
+                        </Border>
                         <Border Style="{StaticResource CardBorder}">
                             <StackPanel>
                                 <TextBlock x:Name="LblGenLang" Text="Language" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8"/>
@@ -171,6 +184,9 @@
                                 <CheckBox x:Name="ChkFilterTaskbar" Content="Keep taskbar visible and hide only blocked app buttons" Style="{StaticResource ModernCheck}" Margin="0,10,0,0"
                                           Checked="OnSettingChanged" Unchecked="OnSettingChanged"
                                           MouseEnter="OnHoverInfo" Tag="Uses native ITaskbarList so allowed apps, Start menu, and clock stay accessible while blocked apps disappear from the taskbar."/>
+                                <CheckBox x:Name="ChkCleanTaskbarWidgets" Content="Hide taskbar Search, Task View, Copilot, Chat &amp; bottom-right Weather/Widgets" Style="{StaticResource ModernCheck}"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"
+                                          MouseEnter="OnHoverInfo"/>
                                 <CheckBox x:Name="ChkAutoHideTaskbar" Content="Auto-hide entire Windows taskbar during presentations (optional)" Style="{StaticResource ModernCheck}"
                                           Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
                             </StackPanel>
@@ -331,6 +347,9 @@
                                           MouseEnter="OnHoverInfo" Tag="Backs up ShowRecent / ShowFrequent registry flags and restores them automatically after exiting."/>
                                 <CheckBox x:Name="ChkClearJump" Content="Clear recent Jump List history when entering presentation mode" Style="{StaticResource ModernCheck}"
                                           Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                                <CheckBox x:Name="ChkCleanContextMenus" Content="Clean desktop &amp; File Explorer right-click context menus (hide 3rd-party clutter)" Style="{StaticResource ModernCheck}"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"
+                                          MouseEnter="OnHoverInfo"/>
                             </StackPanel>
                         </Border>
 
@@ -352,7 +371,7 @@
             <Grid>
                 <TextBlock x:Name="TxtInspector" Text="Hover any option for details."
                            Foreground="#9CA3AF" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                <TextBlock x:Name="TxtVersionFooter" Text="StageShield for Windows v1.4.0"
+                <TextBlock x:Name="TxtVersionFooter" Text="StageShield for Windows v1.5.0"
                            Foreground="#6B7280" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"/>
             </Grid>
         </Border>

@@ -74,6 +74,7 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
     public string? LatestExeDownloadUrl => _latestExeDownloadUrl;
 
     public event Action? StateChanged;
+    public event Action? OpenSettingsRequested;
     public event Action<string>? BlockedAppIntercepted;
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -294,6 +295,28 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
         else EnterPresentation();
     }
 
+    public void ShowCleanDesktopCurtain()
+    {
+        _curtains.Show(
+            Settings.Scope,
+            Settings.TargetDisplayName,
+            Settings.PresentationBgColor,
+            Settings.ShowAllowedDesktopIcons,
+            Settings.CleanContextMenus,
+            Settings.AllowedProcesses,
+            InstalledApps,
+            onRefreshDesktop: () =>
+            {
+                RescanInstalledApps(seedIfFirstRun: false);
+                if (IsPresenting && Settings.SolidPresentationWallpaper)
+                    ShowCleanDesktopCurtain();
+            },
+            onToggleSpeaker: ToggleSpeakerMute,
+            onToggleMic: ToggleMicMute,
+            onOpenSettings: () => OpenSettingsRequested?.Invoke(),
+            onExitPresentation: ExitPresentation);
+    }
+
     public void EnterPresentation()
     {
         if (IsPresenting) return;
@@ -323,13 +346,13 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
 
         if (Settings.SolidPresentationWallpaper)
         {
-            _curtains.Show(
-                Settings.Scope,
-                Settings.TargetDisplayName,
-                Settings.PresentationBgColor,
-                Settings.ShowAllowedDesktopIcons,
-                Settings.AllowedProcesses,
-                InstalledApps);
+            ShowCleanDesktopCurtain();
+        }
+
+        if (Settings.CleanTaskbarWidgets)
+        {
+            TaskbarClutterController.Apply(Snapshot);
+            SettingsStore.SaveSnapshot(Snapshot);
         }
 
         // Only touch taskbar auto-hide if user explicitly opted into hiding the whole taskbar
@@ -338,6 +361,12 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
 
         if (Settings.HideExplorerRecents || Settings.ClearRecentJumpList)
             ExplorerPrivacyController.Apply(Settings.HideExplorerRecents, Settings.ClearRecentJumpList);
+
+        if (Settings.CleanContextMenus)
+        {
+            ContextMenuPrivacyController.Apply(Snapshot);
+            SettingsStore.SaveSnapshot(Snapshot);
+        }
 
         if (Settings.EnableFocusDnd)
             FocusModeController.SetToastEnabled(0);
@@ -381,6 +410,8 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
     private void RestoreFromSnapshot()
     {
         AppGuardController.RestoreWindows(Snapshot);
+        TaskbarClutterController.Restore(Snapshot);
+        ContextMenuPrivacyController.Restore(Snapshot);
         _curtains.Hide();
 
         if (Snapshot.PreviousDesktopIconsVisible.HasValue)

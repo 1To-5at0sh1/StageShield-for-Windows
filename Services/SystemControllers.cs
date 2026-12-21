@@ -130,8 +130,14 @@ public sealed class WallpaperCurtainManager
         string targetDeviceName,
         string hexColor,
         bool showAllowedIcons,
+        bool cleanContextMenu,
         IEnumerable<string> allowedProcesses,
-        IReadOnlyList<InstalledAppEntry> installedApps)
+        IReadOnlyList<InstalledAppEntry> installedApps,
+        Action? onRefreshDesktop = null,
+        Action? onToggleSpeaker = null,
+        Action? onToggleMic = null,
+        Action? onOpenSettings = null,
+        Action? onExitPresentation = null)
     {
         Hide();
         var targets = scope == DisplayScope.AllDisplays
@@ -247,6 +253,12 @@ public sealed class WallpaperCurtainManager
                 w.Content = panel;
             }
 
+            if (cleanContextMenu)
+            {
+                w.ContextMenu = BuildCleanDesktopContextMenu(
+                    onRefreshDesktop, onToggleSpeaker, onToggleMic, onOpenSettings, onExitPresentation);
+            }
+
             w.SourceInitialized += (_, _) =>
             {
                 var hwnd = new WindowInteropHelper(w).Handle;
@@ -350,6 +362,60 @@ public sealed class WallpaperCurtainManager
         catch { return null; }
     }
 
+    private static System.Windows.Controls.ContextMenu BuildCleanDesktopContextMenu(
+        Action? onRefresh,
+        Action? onToggleSpeaker,
+        Action? onToggleMic,
+        Action? onOpenSettings,
+        Action? onExitPresentation)
+    {
+        var menu = new System.Windows.Controls.ContextMenu
+        {
+            Background = new SolidColorBrush(Color.FromRgb(26, 29, 38)),
+            Foreground = new SolidColorBrush(Color.FromRgb(243, 244, 246)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(51, 56, 69)),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(4)
+        };
+
+        System.Windows.Controls.MenuItem MakeItem(string header, Action? action)
+        {
+            var mi = new System.Windows.Controls.MenuItem
+            {
+                Header = header,
+                Foreground = new SolidColorBrush(Color.FromRgb(243, 244, 246)),
+                Background = new SolidColorBrush(Color.FromRgb(26, 29, 38)),
+                Padding = new Thickness(8, 5, 12, 5),
+                FontSize = 12.5
+            };
+            mi.Click += (_, _) => action?.Invoke();
+            return mi;
+        }
+
+        string explorerExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        menu.Items.Add(MakeItem(L10n.Tr("打开文件资源管理器", "開啟檔案總管", "Open File Explorer"), () =>
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = explorerExe,
+                    Arguments = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
+                    UseShellExecute = true
+                });
+            }
+            catch { }
+        }));
+        menu.Items.Add(MakeItem(L10n.Tr("刷新纯净桌面", "重新整理純淨桌面", "Refresh Clean Desktop"), onRefresh));
+        menu.Items.Add(new System.Windows.Controls.Separator { Background = new SolidColorBrush(Color.FromRgb(45, 50, 62)) });
+        menu.Items.Add(MakeItem(L10n.Tr("切换扬声器静音", "切換揚聲器靜音", "Toggle Speaker Mute"), onToggleSpeaker));
+        menu.Items.Add(MakeItem(L10n.Tr("切换麦克风闭麦", "切換麥克風閉麥", "Toggle Microphone Mute"), onToggleMic));
+        menu.Items.Add(new System.Windows.Controls.Separator { Background = new SolidColorBrush(Color.FromRgb(45, 50, 62)) });
+        menu.Items.Add(MakeItem(L10n.Tr("StageShield 设置…", "StageShield 設定…", "StageShield Settings…"), onOpenSettings));
+        menu.Items.Add(MakeItem(L10n.Tr("退出演讲模式", "退出簡報模式", "Exit Presentation Mode"), onExitPresentation));
+        return menu;
+    }
+
     public void Hide()
     {
         foreach (var w in _curtains)
@@ -376,6 +442,432 @@ public static class TaskbarController
             LParam = autoHide ? (NativeWin32.AbsAutoHide | NativeWin32.AbsAlwaysOnTop) : NativeWin32.AbsAlwaysOnTop
         };
         NativeWin32.SHAppBarMessage(NativeWin32.AbmSetState, ref data);
+    }
+}
+
+
+public static class TaskbarClutterController
+{
+    private const string SearchKey = @"Software\Microsoft\Windows\CurrentVersion\Search";
+    private const string ExplorerAdvKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+    private const string PeopleKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\People";
+    private const string FeedsKey = @"Software\Microsoft\Windows\CurrentVersion\Feeds";
+
+    private static readonly List<Window> WidgetMasks = new();
+
+    public static void Apply(PresentationSnapshot snapshot)
+    {
+        CloseMasks();
+
+        snapshot.DidCleanTaskbarClutter = true;
+        snapshot.PreviousSearchboxMode = ReadDword(SearchKey, "SearchboxTaskbarMode");
+        snapshot.PreviousShowTaskView = ReadDword(ExplorerAdvKey, "ShowTaskViewButton");
+        snapshot.PreviousShowCopilot = ReadDword(ExplorerAdvKey, "ShowCopilotButton");
+        snapshot.PreviousTaskbarChat = ReadDword(ExplorerAdvKey, "TaskbarMn");
+        snapshot.PreviousTaskbarWidgets = ReadDword(ExplorerAdvKey, "TaskbarDa");
+        snapshot.PreviousPeopleBand = ReadDword(PeopleKey, "PeopleBand");
+        snapshot.PreviousFeedsViewMode = ReadDword(FeedsKey, "ShellFeedsTaskbarViewMode");
+
+        WriteDwordSafe(SearchKey, "SearchboxTaskbarMode", 0);
+        WriteDwordSafe(ExplorerAdvKey, "ShowTaskViewButton", 0);
+        WriteDwordSafe(ExplorerAdvKey, "ShowCopilotButton", 0);
+        WriteDwordSafe(ExplorerAdvKey, "TaskbarMn", 0);
+        WriteDwordSafe(PeopleKey, "PeopleBand", 0);
+
+        bool widgetsHidViaReg = WriteDwordSafe(ExplorerAdvKey, "TaskbarDa", 0);
+        WriteDwordSafe(FeedsKey, "ShellFeedsTaskbarViewMode", 2);
+
+        NativeWin32.BroadcastTraySettingsChanged();
+
+        // Terminate Widgets background host so weather/news flyouts never pop up on hover
+        KillProcessByName("Widgets");
+
+        // Windows 10 direct child HWNDs inside Shell_TrayWnd (Search box & bottom-right Weather / Feeds)
+        IntPtr tray = NativeWin32.FindWindow("Shell_TrayWnd", null);
+        if (tray != IntPtr.Zero)
+        {
+            NativeWin32.EnumChildWindows(tray, (child, _) =>
+            {
+                if (!NativeWin32.IsWindowVisible(child)) return true;
+                var sb = new StringBuilder(64);
+                NativeWin32.GetClassName(child, sb, sb.Capacity);
+                string cls = sb.ToString();
+
+                if (cls.Equals("TrayDummySearchControl", StringComparison.OrdinalIgnoreCase) ||
+                    cls.StartsWith("DynamicContent", StringComparison.OrdinalIgnoreCase) ||
+                    cls.Equals("PeopleBand", StringComparison.OrdinalIgnoreCase))
+                {
+                    NativeWin32.ShowWindow(child, NativeWin32.SwHide);
+                    long h = child.ToInt64();
+                    if (!snapshot.HiddenTrayChildHandles.Contains(h))
+                        snapshot.HiddenTrayChildHandles.Add(h);
+                }
+                return true;
+            }, IntPtr.Zero);
+        }
+
+        // Windows 11 UCPD fallback: if UCPD.sys blocked TaskbarDa=0, seamlessly mask WidgetsButton via UIAutomation
+        if (!widgetsHidViaReg || ReadDword(ExplorerAdvKey, "TaskbarDa") != 0)
+        {
+            ApplyWin11WidgetsMask();
+        }
+    }
+
+    private static void ApplyWin11WidgetsMask()
+    {
+        try
+        {
+            var trayHandles = new List<IntPtr>();
+            IntPtr primary = NativeWin32.FindWindow("Shell_TrayWnd", null);
+            if (primary != IntPtr.Zero) trayHandles.Add(primary);
+
+            IntPtr sec = IntPtr.Zero;
+            while ((sec = NativeWin32.FindWindowEx(IntPtr.Zero, sec, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+                trayHandles.Add(sec);
+
+            foreach (var trayHwnd in trayHandles)
+            {
+                RectBounds? widgetRect = null;
+                try
+                {
+                    var root = System.Windows.Automation.AutomationElement.FromHandle(trayHwnd);
+                    var cond = new System.Windows.Automation.PropertyCondition(
+                        System.Windows.Automation.AutomationElement.AutomationIdProperty, "WidgetsButton");
+                    var btn = root.FindFirst(System.Windows.Automation.TreeScope.Descendants, cond);
+                    if (btn != null)
+                    {
+                        var r = btn.Current.BoundingRectangle;
+                        if (!r.IsEmpty && r.Width >= 16 && r.Height >= 16 && r.Width <= 280)
+                            widgetRect = new RectBounds((int)Math.Floor(r.Left), (int)Math.Floor(r.Top), (int)Math.Ceiling(r.Width), (int)Math.Ceiling(r.Height));
+                    }
+                }
+                catch { }
+
+                if (widgetRect is not { } wr) continue;
+
+                Color bg = SampleTaskbarBackdrop(trayHwnd, wr);
+                var mask = new Window
+                {
+                    WindowStyle = WindowStyle.None,
+                    ResizeMode = ResizeMode.NoResize,
+                    ShowInTaskbar = false,
+                    ShowActivated = false,
+                    AllowsTransparency = false,
+                    Background = new SolidColorBrush(bg),
+                    Topmost = true,
+                    Left = wr.X,
+                    Top = wr.Y,
+                    Width = 10,
+                    Height = 10
+                };
+
+                mask.SourceInitialized += (_, _) =>
+                {
+                    var hwnd = new WindowInteropHelper(mask).Handle;
+                    int ex = NativeWin32.GetWindowLong(hwnd, NativeWin32.GwlExStyle);
+                    NativeWin32.SetWindowLong(hwnd, NativeWin32.GwlExStyle, ex | NativeWin32.WsExToolWindow | NativeWin32.WsExNoActivate);
+                    NativeWin32.SetWindowPos(hwnd, new IntPtr(-1), wr.X, wr.Y, wr.W, wr.H, NativeWin32.SwpNoActivate);
+                };
+                mask.Show();
+                WidgetMasks.Add(mask);
+            }
+        }
+        catch { }
+    }
+
+    private readonly record struct RectBounds(int X, int Y, int W, int H);
+
+    private static Color SampleTaskbarBackdrop(IntPtr trayHwnd, RectBounds widgetRect)
+    {
+        try
+        {
+            if (NativeWin32.GetWindowRect(trayHwnd, out var tr))
+            {
+                int sampleX = widgetRect.X > (tr.Left + tr.Right) / 2
+                    ? Math.Max(tr.Left + 4, widgetRect.X - 6)
+                    : Math.Min(tr.Right - 4, widgetRect.X + widgetRect.W + 6);
+                int sampleY = tr.Top + Math.Max(2, (tr.Bottom - tr.Top) / 2);
+
+                using var bmp = new System.Drawing.Bitmap(1, 1);
+                using (var g = System.Drawing.Graphics.FromImage(bmp))
+                {
+                    g.CopyFromScreen(sampleX, sampleY, 0, 0, new System.Drawing.Size(1, 1));
+                }
+                var px = bmp.GetPixel(0, 0);
+                return Color.FromRgb(px.R, px.G, px.B);
+            }
+        }
+        catch { }
+        return Color.FromRgb(28, 30, 36);
+    }
+
+    public static void Restore(PresentationSnapshot snapshot)
+    {
+        CloseMasks();
+
+        foreach (long raw in snapshot.HiddenTrayChildHandles)
+        {
+            var hwnd = new IntPtr(raw);
+            if (NativeWin32.IsWindow(hwnd))
+                NativeWin32.ShowWindow(hwnd, NativeWin32.SwShow);
+        }
+        snapshot.HiddenTrayChildHandles.Clear();
+
+        if (!snapshot.DidCleanTaskbarClutter) return;
+
+        RestoreDwordSafe(SearchKey, "SearchboxTaskbarMode", snapshot.PreviousSearchboxMode);
+        RestoreDwordSafe(ExplorerAdvKey, "ShowTaskViewButton", snapshot.PreviousShowTaskView);
+        RestoreDwordSafe(ExplorerAdvKey, "ShowCopilotButton", snapshot.PreviousShowCopilot);
+        RestoreDwordSafe(ExplorerAdvKey, "TaskbarMn", snapshot.PreviousTaskbarChat);
+        RestoreDwordSafe(ExplorerAdvKey, "TaskbarDa", snapshot.PreviousTaskbarWidgets);
+        RestoreDwordSafe(PeopleKey, "PeopleBand", snapshot.PreviousPeopleBand);
+        RestoreDwordSafe(FeedsKey, "ShellFeedsTaskbarViewMode", snapshot.PreviousFeedsViewMode);
+
+        snapshot.DidCleanTaskbarClutter = false;
+        NativeWin32.BroadcastTraySettingsChanged();
+    }
+
+    public static void CloseMasks()
+    {
+        foreach (var w in WidgetMasks)
+        {
+            try { w.Close(); } catch { }
+        }
+        WidgetMasks.Clear();
+    }
+
+    private static void KillProcessByName(string name)
+    {
+        foreach (var p in Process.GetProcessesByName(name))
+        {
+            try { p.Kill(entireProcessTree: true); }
+            catch { }
+            finally { p.Dispose(); }
+        }
+    }
+
+    private static int? ReadDword(string subKey, string name)
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(subKey);
+            return k?.GetValue(name) is int v ? v : null;
+        }
+        catch { return null; }
+    }
+
+    private static bool WriteDwordSafe(string subKey, string name, int value)
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.CreateSubKey(subKey);
+            k.SetValue(name, value, RegistryValueKind.DWord);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static void RestoreDwordSafe(string subKey, string name, int? previous)
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.CreateSubKey(subKey);
+            if (previous.HasValue)
+                k.SetValue(name, previous.Value, RegistryValueKind.DWord);
+            else
+                k.DeleteValue(name, false);
+        }
+        catch { }
+    }
+}
+
+public static class ContextMenuPrivacyController
+{
+    private const string BlockedExtKey = @"Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked";
+
+    // Built-in Win11 right-click clutter CLSIDs (Ask Copilot, Edit with Clipchamp, Edit with Photos/Paint)
+    private static readonly string[] KnownClutterGuids =
+    {
+        "{CB3B0003-8088-4EDE-8769-8B354AB2FF8C}",
+        "{CA6CC9F1-867A-481E-951E-A28C5E4F01EA}",
+        "{8BCF599D-B158-450F-B4C2-430932F2AF2F}",
+        "{2430F218-B743-4FD6-97BF-5C76541B4AE9}"
+    };
+
+    private static readonly string[] HandlerScopes =
+    {
+        @"*\shellex\ContextMenuHandlers",
+        @"AllFilesystemObjects\shellex\ContextMenuHandlers",
+        @"Directory\shellex\ContextMenuHandlers",
+        @"Directory\Background\shellex\ContextMenuHandlers",
+        @"Folder\shellex\ContextMenuHandlers"
+    };
+
+    private static readonly string[] VerbScopes =
+    {
+        @"*\shell",
+        @"AllFilesystemObjects\shell",
+        @"Directory\shell",
+        @"Directory\Background\shell",
+        @"Folder\shell"
+    };
+
+    private static readonly HashSet<string> EssentialSystemVerbs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "open", "opennewprocess", "opennewwindow", "opennewtab", "explore", "find",
+        "print", "printto", "properties", "runas", "runasuser", "pintohome",
+        "cut", "copy", "paste", "delete", "rename"
+    };
+
+    public static void Apply(PresentationSnapshot snapshot)
+    {
+        snapshot.DidCleanContextMenus = true;
+        string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+
+        // 1. Block third-party COM ContextMenuHandlers + Win11 Copilot/Clipchamp clutter via HKCU Shell Extensions\Blocked
+        try
+        {
+            using var blockedKey = Registry.CurrentUser.CreateSubKey(BlockedExtKey);
+            var alreadyBlocked = new HashSet<string>(blockedKey.GetValueNames(), StringComparer.OrdinalIgnoreCase);
+            var guidsToBlock = new HashSet<string>(KnownClutterGuids, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var scope in HandlerScopes)
+            {
+                try
+                {
+                    using var sk = Registry.ClassesRoot.OpenSubKey(scope);
+                    if (sk == null) continue;
+                    foreach (var subName in sk.GetSubKeyNames())
+                    {
+                        string? guid = ExtractGuid(subName);
+                        if (guid == null)
+                        {
+                            using var child = sk.OpenSubKey(subName);
+                            guid = ExtractGuid(child?.GetValue(null) as string);
+                        }
+                        if (guid == null) continue;
+
+                        if (IsThirdPartyClsid(guid, winDir))
+                            guidsToBlock.Add(guid);
+                    }
+                }
+                catch { }
+            }
+
+            foreach (var guid in guidsToBlock)
+            {
+                if (alreadyBlocked.Contains(guid)) continue;
+                blockedKey.SetValue(guid, "StageShield", RegistryValueKind.String);
+                snapshot.AddedBlockedShellExtGuids.Add(guid);
+            }
+        }
+        catch { }
+
+        // 2. Temporarily hide third-party static verbs (Git Bash, Open with Code, WinRAR, etc.) via HKCU LegacyDisable overlay
+        foreach (var scope in VerbScopes)
+        {
+            try
+            {
+                using var crScope = Registry.ClassesRoot.OpenSubKey(scope);
+                if (crScope == null) continue;
+
+                foreach (var verb in crScope.GetSubKeyNames())
+                {
+                    if (EssentialSystemVerbs.Contains(verb)) continue;
+
+                    using var crVerb = crScope.OpenSubKey(verb);
+                    if (crVerb == null || crVerb.GetValue("LegacyDisable") != null) continue;
+
+                    string hkcuSubPath = $@"Software\Classes\{scope}\{verb}";
+                    bool existedBefore;
+                    using (var test = Registry.CurrentUser.OpenSubKey(hkcuSubPath))
+                        existedBefore = test != null;
+
+                    using var hkcuVerb = Registry.CurrentUser.CreateSubKey(hkcuSubPath);
+                    hkcuVerb.SetValue("LegacyDisable", string.Empty, RegistryValueKind.String);
+                    snapshot.DisabledContextVerbs.Add(new ContextVerbBackupEntry
+                    {
+                        SubKeyPath = hkcuSubPath,
+                        CreatedSubKey = !existedBefore
+                    });
+                }
+            }
+            catch { }
+        }
+
+        NativeWin32.SHChangeNotify(NativeWin32.ShcneAssocChanged, NativeWin32.ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    public static void Restore(PresentationSnapshot snapshot)
+    {
+        if (!snapshot.DidCleanContextMenus) return;
+
+        try
+        {
+            using var blockedKey = Registry.CurrentUser.OpenSubKey(BlockedExtKey, writable: true);
+            if (blockedKey != null)
+            {
+                foreach (var guid in snapshot.AddedBlockedShellExtGuids)
+                    blockedKey.DeleteValue(guid, false);
+            }
+        }
+        catch { }
+        snapshot.AddedBlockedShellExtGuids.Clear();
+
+        foreach (var entry in snapshot.DisabledContextVerbs)
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(entry.SubKeyPath, writable: true))
+                {
+                    k?.DeleteValue("LegacyDisable", false);
+                }
+
+                if (entry.CreatedSubKey)
+                {
+                    using var check = Registry.CurrentUser.OpenSubKey(entry.SubKeyPath);
+                    if (check != null && check.ValueCount == 0 && check.SubKeyCount == 0)
+                    {
+                        check.Close();
+                        Registry.CurrentUser.DeleteSubKey(entry.SubKeyPath, false);
+                    }
+                }
+            }
+            catch { }
+        }
+        snapshot.DisabledContextVerbs.Clear();
+        snapshot.DidCleanContextMenus = false;
+
+        NativeWin32.SHChangeNotify(NativeWin32.ShcneAssocChanged, NativeWin32.ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    private static string? ExtractGuid(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var s = raw.Trim();
+        int open = s.IndexOf('{');
+        int close = s.IndexOf('}');
+        if (open >= 0 && close > open && (close - open) >= 36)
+        {
+            var candidate = s.Substring(open, close - open + 1);
+            return Guid.TryParse(candidate, out Guid _) ? candidate : null;
+        }
+        return null;
+    }
+
+    private static bool IsThirdPartyClsid(string guid, string winDir)
+    {
+        try
+        {
+            using var k = Registry.ClassesRoot.OpenSubKey($@"CLSID\{guid}\InprocServer32");
+            var dll = (k?.GetValue(null) as string)?.Trim().Trim('"');
+            if (string.IsNullOrEmpty(dll)) return false;
+            dll = Environment.ExpandEnvironmentVariables(dll);
+            if (dll.StartsWith(winDir, StringComparison.OrdinalIgnoreCase)) return false;
+            if (!dll.Contains('\\')) return false; // Relative system32 DLL like shell32.dll
+            return true;
+        }
+        catch { return false; }
     }
 }
 
@@ -1117,7 +1609,7 @@ public static class UpdateChecker
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromMinutes(3) };
 
     public static string CurrentVersion =>
-        Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.4.0";
+        Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.5.0";
 
     public static string BundledRepoSlug
     {
