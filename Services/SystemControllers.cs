@@ -404,20 +404,170 @@ public static class StartupController
     }
 }
 
+
+public static class InstalledAppsScanner
+{
+    private static readonly string[] IgnoredKeywords =
+    {
+        "uninstall", "unins0", "setup", "installer", "update", "updater",
+        "redist", "vcredist", "crashpad", "helper", "service", "daemon",
+        "elevate", "launcher_helper", "readme", "website", "license"
+    };
+
+    public static List<InstalledAppEntry> ScanInstalledApps()
+    {
+        var map = new Dictionary<string, InstalledAppEntry>(StringComparer.OrdinalIgnoreCase);
+
+        void TryAdd(string? exePath, string? displayName)
+        {
+            if (string.IsNullOrWhiteSpace(exePath)) return;
+            exePath = exePath.Trim().Trim('"');
+            if (!exePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return;
+
+            string procName = Path.GetFileNameWithoutExtension(exePath);
+            if (string.IsNullOrWhiteSpace(procName) || procName.Length < 2) return;
+
+            string lowerProc = procName.ToLowerInvariant();
+            string lowerDisp = (displayName ?? string.Empty).ToLowerInvariant();
+            if (IgnoredKeywords.Any(k => lowerProc.Contains(k) || lowerDisp.Contains(k))) return;
+
+            string lowerPath = exePath.ToLowerInvariant();
+            if (lowerPath.Contains(@"\windows\system32\") &&
+                !lowerProc.Equals("notepad", StringComparison.OrdinalIgnoreCase) &&
+                !lowerProc.Equals("mspaint", StringComparison.OrdinalIgnoreCase) &&
+                !lowerProc.Equals("calc", StringComparison.OrdinalIgnoreCase))
+                return;
+
+            string friendly = string.IsNullOrWhiteSpace(displayName) ? procName : displayName.Trim();
+            if (!map.ContainsKey(procName))
+            {
+                map[procName] = new InstalledAppEntry
+                {
+                    ProcessName = procName,
+                    DisplayName = friendly,
+                    ExePath = exePath
+                };
+            }
+        }
+
+        // 1. Scan currently running GUI processes
+        foreach (var p in Process.GetProcesses())
+        {
+            try
+            {
+                if (p.Id == Environment.ProcessId || p.MainWindowHandle == IntPtr.Zero) continue;
+                string? path = p.MainModule?.FileName;
+                string friendly = p.ProcessName;
+                try
+                {
+                    if (!string.IsNullOrEmpty(path))
+                    {
+                        var desc = FileVersionInfo.GetVersionInfo(path).FileDescription;
+                        if (!string.IsNullOrWhiteSpace(desc)) friendly = desc;
+                    }
+                }
+                catch { }
+                TryAdd(path, friendly);
+            }
+            catch { }
+            finally { p.Dispose(); }
+        }
+
+        // 2. Scan Start Menu & Desktop shortcuts (.lnk) via late-bound WScript.Shell (zero NuGet deps)
+        try
+        {
+            var shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType != null)
+            {
+                dynamic? shell = Activator.CreateInstance(shellType);
+                if (shell != null)
+                {
+                    var roots = new[]
+                    {
+                        Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+                        Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
+                        Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                        Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)
+                    };
+
+                    foreach (var root in roots.Where(Directory.Exists))
+                    {
+                        IEnumerable<string> links;
+                        try { links = Directory.EnumerateFiles(root, "*.lnk", SearchOption.AllDirectories); }
+                        catch { continue; }
+
+                        foreach (var lnk in links)
+                        {
+                            try
+                            {
+                                dynamic shortcut = shell.CreateShortcut(lnk);
+                                string target = shortcut.TargetPath ?? string.Empty;
+                                string name = Path.GetFileNameWithoutExtension(lnk);
+                                TryAdd(target, name);
+                            }
+                            catch { }
+                        }
+                    }
+                    Marshal.ReleaseComObject(shell);
+                }
+            }
+        }
+        catch { }
+
+        // 3. Scan Registry Uninstall keys for DisplayIcon executable paths
+        var regRoots = new[]
+        {
+            (Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (Registry.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall")
+        };
+
+        foreach (var (hive, subPath) in regRoots)
+        {
+            try
+            {
+                using var baseKey = hive.OpenSubKey(subPath);
+                if (baseKey == null) continue;
+                foreach (var name in baseKey.GetSubKeyNames())
+                {
+                    try
+                    {
+                        using var sub = baseKey.OpenSubKey(name);
+                        var disp = sub?.GetValue("DisplayName") as string;
+                        var icon = sub?.GetValue("DisplayIcon") as string;
+                        if (string.IsNullOrWhiteSpace(disp) || string.IsNullOrWhiteSpace(icon)) continue;
+                        var exe = icon.Split(',')[0].Trim().Trim('"');
+                        TryAdd(exe, disp);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
+        return map.Values
+            .OrderBy(a => a.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+    }
+}
+
 public static class AppGuardController
 {
     private static readonly int SelfPid = Environment.ProcessId;
 
-    public static void Enforce(
+    public static List<string> Enforce(
         IEnumerable<string> blockedProcesses,
         BlockStrategy strategy,
         bool filterTaskbar,
         PresentationSnapshot snapshot)
     {
-        var blockedSet = new HashSet<string>(
-            blockedProcesses.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()),
-            StringComparer.OrdinalIgnoreCase);
-        if (blockedSet.Count == 0) return;
+        var blockedEvents = new List<string>();
+        var blockedList = blockedProcesses
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => p.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (blockedList.Count == 0) return blockedEvents;
 
         bool altHeld = (NativeWin32.GetAsyncKeyState(0x12) & 0x8000) != 0;
 
@@ -426,12 +576,18 @@ public static class AppGuardController
             try
             {
                 if (proc.Id == SelfPid) continue;
-                if (!blockedSet.Contains(proc.ProcessName)) continue;
+                var pn = proc.ProcessName;
+                if (!blockedList.Any(b => string.Equals(pn, b, StringComparison.OrdinalIgnoreCase)))
+                    continue;
 
                 if (strategy == BlockStrategy.StrictClean)
                 {
-                    if (!proc.CloseMainWindow())
+                    try
+                    {
                         proc.Kill(entireProcessTree: false);
+                        blockedEvents.Add(pn);
+                    }
+                    catch { }
                     continue;
                 }
 
@@ -468,6 +624,7 @@ public static class AppGuardController
             catch { }
             finally { proc.Dispose(); }
         }
+        return blockedEvents;
     }
 
     public static void RestoreWindows(PresentationSnapshot snapshot)
@@ -562,10 +719,10 @@ public sealed class GlobalHotKeyManager : IDisposable
 
 public static class UpdateChecker
 {
-    private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromMinutes(3) };
 
     public static string CurrentVersion =>
-        Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.1.0";
+        Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.3.0";
 
     public static string BundledRepoSlug
     {
@@ -577,11 +734,11 @@ public static class UpdateChecker
         }
     }
 
-    public static async Task<(bool hasUpdate, string message, string? releaseUrl)> CheckAsync(string? repoOverride)
+    public static async Task<(bool hasUpdate, string message, string? releaseUrl, string? exeDownloadUrl)> CheckAsync(string? repoOverride)
     {
         var slug = NormalizeSlug(string.IsNullOrWhiteSpace(repoOverride) ? BundledRepoSlug : repoOverride);
         if (string.IsNullOrEmpty(slug) || !slug.Contains('/'))
-            return (false, L10n.Tr("未配置仓库路径", "未設定儲存庫路徑", "Repository not configured"), null);
+            return (false, L10n.Tr("未配置仓库路径", "未設定儲存庫路徑", "Repository not configured"), null, null);
 
         try
         {
@@ -591,25 +748,108 @@ public static class UpdateChecker
 
             using var resp = await Client.SendAsync(req);
             if (!resp.IsSuccessStatusCode)
-                return (false, $"HTTP {(int)resp.StatusCode}", null);
+                return (false, $"HTTP {(int)resp.StatusCode}", null, null);
 
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
-            var tag = doc.RootElement.GetProperty("tag_name").GetString() ?? "";
-            var htmlUrl = doc.RootElement.GetProperty("html_url").GetString();
+            var root = doc.RootElement;
+            var tag = root.GetProperty("tag_name").GetString() ?? "";
+            var htmlUrl = root.GetProperty("html_url").GetString();
             var latest = tag.TrimStart('v', 'V', 'w', 'i', 'n', '-');
+
+            string? exeUrl = null;
+            if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var asset in assets.EnumerateArray())
+                {
+                    var name = asset.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+                    var dl = asset.TryGetProperty("browser_download_url", out var u) ? u.GetString() : null;
+                    if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(dl))
+                    {
+                        exeUrl = dl;
+                        break;
+                    }
+                }
+            }
 
             if (Version.TryParse(NormalizeVer(latest), out var latestV) &&
                 Version.TryParse(NormalizeVer(CurrentVersion), out var currV) &&
                 latestV > currV)
             {
-                return (true, L10n.Tr($"发现新版本 v{latest}", $"發現新版本 v{latest}", $"Update available: v{latest}"), htmlUrl);
+                return (true, L10n.Tr($"发现新版本 v{latest}", $"發現新版本 v{latest}", $"Update available: v{latest}"), htmlUrl, exeUrl);
             }
 
-            return (false, L10n.Tr($"已是最新版本 (v{CurrentVersion})", $"已是最新版本 (v{CurrentVersion})", $"Up to date (v{CurrentVersion})"), htmlUrl);
+            return (false, L10n.Tr($"已是最新版本 (v{CurrentVersion})", $"已是最新版本 (v{CurrentVersion})", $"Up to date (v{CurrentVersion})"), htmlUrl, null);
         }
         catch (Exception ex)
         {
-            return (false, ex.Message, null);
+            return (false, ex.Message, null, null);
+        }
+    }
+
+    public static async Task<bool> DownloadAndApplyOtaAsync(string exeDownloadUrl, Action<string> onProgress)
+    {
+        try
+        {
+            var currentExe = Process.GetCurrentProcess().MainModule?.FileName;
+            if (string.IsNullOrEmpty(currentExe) || !currentExe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            var tempExe = Path.Combine(Path.GetTempPath(), $"StageShield_update_{Guid.NewGuid():N}.exe");
+            using var req = new HttpRequestMessage(HttpMethod.Get, exeDownloadUrl);
+            req.Headers.Add("User-Agent", $"StageShield-Windows/{CurrentVersion}");
+
+            using var resp = await Client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
+            resp.EnsureSuccessStatusCode();
+
+            long? totalBytes = resp.Content.Headers.ContentLength;
+            await using (var remoteStream = await resp.Content.ReadAsStreamAsync())
+            await using (var localStream = File.Create(tempExe))
+            {
+                var buffer = new byte[65536];
+                long downloaded = 0;
+                int lastPct = -1;
+                int read;
+                while ((read = await remoteStream.ReadAsync(buffer)) > 0)
+                {
+                    await localStream.WriteAsync(buffer.AsMemory(0, read));
+                    downloaded += read;
+                    if (totalBytes is > 0)
+                    {
+                        int pct = (int)Math.Clamp((downloaded * 100L) / totalBytes.Value, 0, 100);
+                        if (pct != lastPct && pct % 5 == 0)
+                        {
+                            lastPct = pct;
+                            onProgress(L10n.Tr($"正在下载更新… {pct}%", $"正在下載更新… {pct}%", $"Downloading update… {pct}%"));
+                        }
+                    }
+                }
+            }
+
+            onProgress(L10n.Tr("正在安装并重启…", "正在安裝並重新啟動…", "Installing and restarting…"));
+
+            var updaterScript = Path.Combine(Path.GetTempPath(), "stageshield_apply_update.cmd");
+            var scriptBody =
+                "@echo off\r\n" +
+                "timeout /t 2 /nobreak >nul\r\n" +
+                $"move /y \"{tempExe}\" \"{currentExe}\" >nul\r\n" +
+                $"start \"\" \"{currentExe}\" --open-settings\r\n" +
+                "del \"%~f0\" >nul 2>&1\r\n";
+            File.WriteAllText(updaterScript, scriptBody);
+
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = $"/c \"{updaterScript}\"",
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                WindowStyle = ProcessWindowStyle.Hidden
+            });
+            return true;
+        }
+        catch (Exception ex)
+        {
+            onProgress(L10n.Tr($"更新失败：{ex.Message}", $"更新失敗：{ex.Message}", $"Update failed: {ex.Message}"));
+            return false;
         }
     }
 

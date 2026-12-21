@@ -49,9 +49,9 @@ public partial class SettingsWindow : Window
 
         StrategyCombo.ItemsSource = new[]
         {
-            new KeyValuePair<BlockStrategy, string>(BlockStrategy.ScreenShareInvisible, L10n.Tr("共享屏幕隐身（本机可见，对方看不见）", "共享螢幕隱身（本機可見，對方看不見）", "Screen-Share Invisible (WDA_EXCLUDEFROMCAPTURE)")),
-            new KeyValuePair<BlockStrategy, string>(BlockStrategy.StrictClean, L10n.Tr("彻底清洁（静默关闭 + 拦截重启）", "徹底清潔（靜默關閉 + 攔截重啟）", "Strict Clean (Quit + Launch Guard)")),
-            new KeyValuePair<BlockStrategy, string>(BlockStrategy.KeepRunning, L10n.Tr("保持后台运行（激活时立即最小化）", "保持背景執行（啟動時立即最小化）", "Keep Running (Auto-Minimize on Focus)"))
+            new KeyValuePair<BlockStrategy, string>(BlockStrategy.StrictClean, L10n.Tr("彻底清洁（立即关闭 + 拦截手误启动）", "徹底清潔（立即關閉 + 攔截手誤啟動）", "Strict Clean (Force Quit + Launch Guard)")),
+            new KeyValuePair<BlockStrategy, string>(BlockStrategy.KeepRunning, L10n.Tr("保持后台运行（激活时立即最小化）", "保持背景執行（啟動時立即最小化）", "Keep Running (Auto-Minimize on Focus)")),
+            new KeyValuePair<BlockStrategy, string>(BlockStrategy.ScreenShareInvisible, L10n.Tr("共享屏幕隐身（本机可见，对方看不见）", "共享螢幕隱身（本機可見，對方看不見）", "Screen-Share Invisible (WDA_EXCLUDEFROMCAPTURE)"))
         };
         StrategyCombo.DisplayMemberPath = "Value";
         StrategyCombo.SelectedValuePath = "Key";
@@ -112,6 +112,7 @@ public partial class SettingsWindow : Window
         ChkAutoUpdate.Content = L10n.Tr("每 24 小时自动检查 GitHub Releases 更新", "每 24 小時自動檢查 GitHub Releases 更新", "Automatically check GitHub Releases every 24 hours");
         LblRepoPath.Text = L10n.Tr("GitHub 仓库（Release 安装包已内置，无需手填）", "GitHub 儲存庫（Release 安裝包已內建，無需手填）", "GitHub Repository (pre-filled for Release builds)");
         BtnCheckUpdate.Content = L10n.Tr("立即检查", "立即檢查", "Check Now");
+        BtnOtaUpdate.Content = L10n.Tr("立即更新并重启", "立即更新並重新啟動", "Update & Restart");
         BtnOpenRelease.Content = L10n.Tr("打开发布页", "打開發佈頁", "Open Releases");
 
         LblDispScope.Text = L10n.Tr("演讲作用范围", "簡報作用範圍", "Presentation Display Scope");
@@ -126,7 +127,8 @@ public partial class SettingsWindow : Window
         ChkFilterTaskbar.Content = L10n.Tr("保留任务栏，仅隐藏已封锁应用的图标按钮", "保留工作列，僅隱藏已封鎖應用的圖示按鈕", "Keep taskbar visible and hide only blocked app buttons");
         ChkAutoHideTaskbar.Content = L10n.Tr("演讲时自动隐藏整个任务栏（可选）", "簡報時自動隱藏整個工作列（選用）", "Auto-hide entire Windows taskbar during presentations (optional)");
         LblAppRules.Text = L10n.Tr("应用防护列表（绿色 = 放行，红色 = 已封锁）", "應用防護列表（綠色 = 放行，紅色 = 已封鎖）", "App Shield Rules (Green = Allowed, Red = Blocked)");
-        BtnAddProcess.Content = L10n.Tr("+ 添加封锁进程", "+ 新增封鎖行程", "+ Block Process");
+        BtnAddProcess.Content = L10n.Tr("+ 添加封锁", "+ 新增封鎖", "+ Block App");
+        BtnRescanApps.Content = L10n.Tr("重新扫描本机", "重新掃描本機", "Rescan");
 
         LblAudioBehavior.Text = L10n.Tr("演讲音频行为（零权限原生 CoreAudio）", "簡報音訊行為（零權限原生 CoreAudio）", "Presentation Audio Behavior (Zero-Permission CoreAudio)");
         ChkMuteSpeaker.Content = L10n.Tr("开启演讲模式时自动静音扬声器", "開啟簡報模式時自動靜音揚聲器", "Mute speakers automatically on presentation start");
@@ -149,6 +151,19 @@ public partial class SettingsWindow : Window
         ChkClearJump.Content = L10n.Tr("进入演讲模式时清理最近跳转列表记录", "進入簡報模式時清理最近跳轉清單紀錄", "Clear recent Jump List history when entering presentation mode");
         LblFocus.Text = L10n.Tr("通知与勿扰", "通知與勿擾", "Notifications & Do Not Disturb");
         ChkFocusDnd.Content = L10n.Tr("自动屏蔽 Windows 弹窗通知", "自動屏蔽 Windows 彈出通知", "Suppress Windows toast notifications automatically");
+
+        
+        // Localize ALL inspector footer hover hints dynamically
+        ChkStartup.Tag = L10n.Tr("登录 Windows 后静默启动到右下角系统托盘。", "登入 Windows 後靜默啟動至右下角系統匣。", "Starts StageShield silently in the system tray when you sign in.");
+        ChkAutoUpdate.Tag = L10n.Tr("每 24 小时检查一次 GitHub Releases，不发送任何隐私或遥测数据。", "每 24 小時檢查一次 GitHub Releases，不傳送任何隱私或遙測資料。", "Checks GitHub Releases with zero telemetry or personal data sent.");
+        ChkHideIcons.Tag = L10n.Tr("无需重启资源管理器即可隐藏真实桌面图标，退出演讲模式后自动恢复。", "無需重啟檔案總管即可隱藏真實桌面圖示，退出簡報模式後自動恢復。", "Hides all desktop icons without restarting explorer.exe and restores them on exit.");
+        ChkSolidCurtain.Tag = L10n.Tr("在目标屏幕窗口后铺设纯净深色幕布，保护个人壁纸且不影响副屏讲稿。", "在目標螢幕視窗後鋪設純淨深色幕布，保護個人桌布且不影響副螢幕講稿。", "Places a solid presentation curtain behind open windows so personal wallpapers stay hidden while secondary speaker notes stay untouched.");
+        ChkShowAllowedDesktop.Tag = L10n.Tr("在纯净幕布上显示正在运行的“绿色放行”应用图标，不会移动真实桌面文件。", "在純淨幕布上顯示正在執行的「綠色放行」應用圖示，不會移動真實桌面檔案。", "Displays clickable icons for running Allowed apps on top of the clean backdrop without moving your real desktop files.");
+        StrategyCombo.Tag = L10n.Tr("彻底清洁会立即拦截并关闭已封锁应用；共享隐身仅让对方在 Zoom/Teams/Meet 中看不见。", "徹底清潔會立即攔截並關閉已封鎖應用；共享隱身僅讓對方在 Zoom/Teams/Meet 中看不見。", "Strict Clean blocks and terminates apps immediately; Screen-Share Invisible hides them only from Zoom/Teams/Meet capture.");
+        ChkFilterTaskbar.Tag = L10n.Tr("保留开始菜单、时钟与放行应用图标，仅把红色已封锁应用从任务栏藏起来。", "保留開始功能表、時鐘與放行應用圖示，僅把紅色已封鎖應用從工作列藏起來。", "Uses native ITaskbarList so allowed apps, Start menu, and clock stay accessible while blocked apps disappear from the taskbar.");
+        ChkLockOutput.Tag = L10n.Tr("防止接入无扬声器的 HDMI 投影仪时自动抢走声音输出。", "防止接入無揚聲器的 HDMI 投影機時自動搶走聲音輸出。", "Prevents HDMI projectors without speakers from hijacking your audio output.");
+        ChkHideRecents.Tag = L10n.Tr("备份 ShowRecent / ShowFrequent 注册表状态，退出演讲模式后自动恢复。", "備份 ShowRecent / ShowFrequent 登錄檔狀態，退出簡報模式後自動恢復。", "Backs up ShowRecent / ShowFrequent registry flags and restores them automatically after exiting.");
+        ChkFocusDnd.Tag = L10n.Tr("演讲期间临时关闭 Windows 弹窗通知，退出后自动恢复原状。", "簡報期間暫時關閉 Windows 彈出通知，退出後自動恢復原狀。", "Temporarily disables Windows PushNotifications ToastEnabled during presentations and restores it on exit.");
 
         TxtInspector.Text = L10n.Tr("将鼠标悬停在选项上可在此查看说明。", "將滑鼠懸停在選項上可在此檢視說明。", "Hover any option for details.");
     }
@@ -210,8 +225,27 @@ public partial class SettingsWindow : Window
         _engine.Settings.GitHubRepo = TxtRepo.Text.Trim();
         await _engine.CheckForUpdatesAsync(manual: true);
         TxtUpdateStatus.Text = _engine.UpdateStatus;
+        BtnOtaUpdate.Visibility = string.IsNullOrEmpty(_engine.LatestExeDownloadUrl) ? Visibility.Collapsed : Visibility.Visible;
         BtnOpenRelease.Visibility = string.IsNullOrEmpty(_engine.LatestReleaseUrl) ? Visibility.Collapsed : Visibility.Visible;
         BtnCheckUpdate.IsEnabled = true;
+    }
+
+
+    private async void OnOtaUpdate(object sender, RoutedEventArgs e)
+    {
+        BtnOtaUpdate.IsEnabled = false;
+        BtnCheckUpdate.IsEnabled = false;
+        bool started = await _engine.ApplyOtaUpdateAsync(status =>
+            Dispatcher.Invoke(() => TxtUpdateStatus.Text = status));
+        if (started)
+        {
+            System.Windows.Application.Current.Shutdown();
+        }
+        else
+        {
+            BtnOtaUpdate.IsEnabled = true;
+            BtnCheckUpdate.IsEnabled = true;
+        }
     }
 
     private void OnOpenRelease(object sender, RoutedEventArgs e)
@@ -265,9 +299,78 @@ public partial class SettingsWindow : Window
 
     private void OnAddProcess(object sender, RoutedEventArgs e)
     {
-        _engine.AddCustomBlockedApp(TxtAddProcess.Text);
+        var raw = TxtAddProcess.Text.Trim();
+        var match = _engine.InstalledApps.FirstOrDefault(a =>
+            string.Equals(a.ProcessName, raw, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(a.DisplayName, raw, StringComparison.OrdinalIgnoreCase));
+        if (match != null)
+            _engine.AddOrBlockInstalledApp(match);
+        else
+            _engine.AddCustomBlockedApp(raw);
         TxtAddProcess.Clear();
+        AppSuggestionsList.Visibility = Visibility.Collapsed;
     }
+    private void OnSearchAppChanged(object sender, TextChangedEventArgs e)
+    {
+        var query = TxtAddProcess.Text.Trim();
+        if (string.IsNullOrEmpty(query))
+        {
+            AppSuggestionsList.Visibility = Visibility.Collapsed;
+            AppSuggestionsList.ItemsSource = null;
+            return;
+        }
+
+        var matches = _engine.InstalledApps
+            .Where(a => a.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
+                     || a.ProcessName.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .Take(12)
+            .ToList();
+
+        if (matches.Count == 0)
+        {
+            AppSuggestionsList.Visibility = Visibility.Collapsed;
+            AppSuggestionsList.ItemsSource = null;
+            return;
+        }
+
+        AppSuggestionsList.ItemsSource = matches;
+        AppSuggestionsList.Visibility = Visibility.Visible;
+    }
+
+    private void OnSearchAppKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        e.Handled = true;
+        if (AppSuggestionsList.Items.Count > 0 && AppSuggestionsList.Items[0] is InstalledAppEntry first)
+        {
+            _engine.AddOrBlockInstalledApp(first);
+            TxtAddProcess.Clear();
+            AppSuggestionsList.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            OnAddProcess(sender, new RoutedEventArgs());
+        }
+    }
+
+    private void OnSuggestionPicked(object sender, SelectionChangedEventArgs e)
+    {
+        if (AppSuggestionsList.SelectedItem is not InstalledAppEntry entry) return;
+        _engine.AddOrBlockInstalledApp(entry);
+        TxtAddProcess.Clear();
+        AppSuggestionsList.SelectedItem = null;
+        AppSuggestionsList.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnRescanApps(object sender, RoutedEventArgs e)
+    {
+        _engine.RescanInstalledApps(seedIfFirstRun: false);
+        TxtInspector.Text = L10n.Tr(
+            $"已扫描到 {_engine.InstalledApps.Count} 个本机应用。",
+            $"已掃描到 {_engine.InstalledApps.Count} 個本機應用。",
+            $"Scanned {_engine.InstalledApps.Count} installed apps on this PC.");
+    }
+
 
     private void OnToggleAppRule(object sender, RoutedEventArgs e)
     {
