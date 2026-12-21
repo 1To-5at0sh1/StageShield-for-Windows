@@ -119,6 +119,9 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
     private void RunGuardPass()
     {
         if (!IsPresenting) return;
+        if (Settings.CleanTaskbarWidgets)
+            TaskbarClutterController.EnforceContinuous(Snapshot);
+
         var intercepted = AppGuardController.Enforce(
             Settings.BlockedProcesses,
             InstalledApps,

@@ -171,7 +171,7 @@ public partial class SettingsWindow : Window
         ChkLockOutput.Tag = L10n.Tr("防止接入无扬声器的 HDMI 投影仪时自动抢走声音输出。", "防止接入無揚聲器的 HDMI 投影機時自動搶走聲音輸出。", "Prevents HDMI projectors without speakers from hijacking your audio output.");
         ChkHideRecents.Tag = L10n.Tr("备份 ShowRecent / ShowFrequent 注册表状态，退出演讲模式后自动恢复。", "備份 ShowRecent / ShowFrequent 登錄檔狀態，退出簡報模式後自動恢復。", "Backs up ShowRecent / ShowFrequent registry flags and restores them automatically after exiting.");
         ChkCleanTaskbarWidgets.Tag = L10n.Tr("演讲期间隐藏任务栏搜索、多任务视图、Copilot 及天气/资讯小组件，退出后原样恢复。", "簡報期間隱藏工作列搜尋、多工檢視、Copilot 及天氣/資訊小工具，退出後原樣恢復。", "Hides Search, Task View, Copilot, Chat, and Weather/Widgets on the taskbar during presentations and restores them on exit.");
-        ChkCleanContextMenus.Tag = L10n.Tr("无需重启资源管理器即可精简桌面与文件右键菜单中的第三方冗余项，退出后自动恢复。", "無需重啟檔案總管即可精簡桌面與檔案右鍵選單中的第三方冗餘項，退出後自動恢復。", "Streamlines desktop and File Explorer right-click menus without restarting Explorer, restoring everything on exit.");
+        ChkCleanContextMenus.Tag = L10n.Tr("完整保留打开、复制、粘贴、新建、属性及本机原有的压缩/解压软件菜单（如 7-Zip/WinRAR/好压等），仅屏蔽其余第三方杂项。", "完整保留開啟、複製、貼上、新增、內容及本機原有的壓縮/解壓軟體選單（如 7-Zip/WinRAR 等），僅屏蔽其餘第三方雜項。", "Preserves Open, Copy, Paste, New, Properties, and your installed archiver menus (7-Zip, WinRAR, Bandizip, etc.) while hiding other 3rd-party clutter.");
         ChkFocusDnd.Tag = L10n.Tr("演讲期间临时关闭 Windows 弹窗通知，退出后自动恢复原状。", "簡報期間暫時關閉 Windows 彈出通知，退出後自動恢復原狀。", "Temporarily disables Windows PushNotifications ToastEnabled during presentations and restores it on exit.");
 
         TxtInspector.Text = L10n.Tr("将鼠标悬停在选项上可在此查看说明。", "將滑鼠懸停在選項上可在此檢視說明。", "Hover any option for details.");
