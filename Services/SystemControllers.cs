@@ -926,7 +926,7 @@ public static class AppGuardController
             int pid = (int)rawPid;
 
             bool blocked = IsPidBlocked(pid, out string matchedName);
-            if (!blocked && IsUwpFrameHostingBlockedApp(hwnd, IsPidBlocked, out _, out string uwpName))
+            if (!blocked && IsUwpFrameHostingBlockedApp(hwnd, IsPidBlocked, out int _, out string uwpName))
             {
                 blocked = true;
                 matchedName = uwpName;
