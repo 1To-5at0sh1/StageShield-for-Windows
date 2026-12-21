@@ -74,6 +74,8 @@ public partial class SettingsWindow : Window
 
         ChkHideIcons.IsChecked = s.HideDesktopIcons;
         ChkSolidCurtain.IsChecked = s.SolidPresentationWallpaper;
+        ChkShowAllowedDesktop.IsChecked = s.ShowAllowedDesktopIcons;
+        ChkFilterTaskbar.IsChecked = s.FilterTaskbarToAllowedApps;
         ChkAutoHideTaskbar.IsChecked = s.AutoHideTaskbar;
 
         ChkMuteSpeaker.IsChecked = s.MuteSpeakersOnPresent;
@@ -118,9 +120,11 @@ public partial class SettingsWindow : Window
         LblDispClean.Text = L10n.Tr("桌面净化", "桌面淨化", "Desktop Cleanup");
         ChkHideIcons.Content = L10n.Tr("隐藏桌面图标", "隱藏桌面圖示", "Hide desktop icons");
         ChkSolidCurtain.Content = L10n.Tr("在目标屏幕窗口后铺设纯净深色幕布", "在目標螢幕視窗後鋪設純淨深色幕布", "Show clean dark backdrop behind apps on target screen(s)");
+        ChkShowAllowedDesktop.Content = L10n.Tr("在纯净幕布桌面上仅展示“放行”应用的图标", "在純淨幕布桌面上僅展示「放行」應用的圖示", "Show only Allowed app icons on the clean presentation desktop");
 
         LblStrategy.Text = L10n.Tr("封锁执行策略（对所有红色已封锁应用统一生效）", "封鎖執行策略（對所有紅色已封鎖應用統一生效）", "Shield Execution Strategy (Applies to ALL Red Blocked Apps)");
-        ChkAutoHideTaskbar.Content = L10n.Tr("演讲时自动隐藏 Windows 任务栏", "簡報時自動隱藏 Windows 工作列", "Auto-hide Windows taskbar during presentations");
+        ChkFilterTaskbar.Content = L10n.Tr("保留任务栏，仅隐藏已封锁应用的图标按钮", "保留工作列，僅隱藏已封鎖應用的圖示按鈕", "Keep taskbar visible and hide only blocked app buttons");
+        ChkAutoHideTaskbar.Content = L10n.Tr("演讲时自动隐藏整个任务栏（可选）", "簡報時自動隱藏整個工作列（選用）", "Auto-hide entire Windows taskbar during presentations (optional)");
         LblAppRules.Text = L10n.Tr("应用防护列表（绿色 = 放行，红色 = 已封锁）", "應用防護列表（綠色 = 放行，紅色 = 已封鎖）", "App Shield Rules (Green = Allowed, Red = Blocked)");
         BtnAddProcess.Content = L10n.Tr("+ 添加封锁进程", "+ 新增封鎖行程", "+ Block Process");
 
@@ -179,6 +183,8 @@ public partial class SettingsWindow : Window
         s.AutoCheckUpdates = ChkAutoUpdate.IsChecked == true;
         s.HideDesktopIcons = ChkHideIcons.IsChecked == true;
         s.SolidPresentationWallpaper = ChkSolidCurtain.IsChecked == true;
+        s.ShowAllowedDesktopIcons = ChkShowAllowedDesktop.IsChecked == true;
+        s.FilterTaskbarToAllowedApps = ChkFilterTaskbar.IsChecked == true;
         s.AutoHideTaskbar = ChkAutoHideTaskbar.IsChecked == true;
         s.MuteSpeakersOnPresent = ChkMuteSpeaker.IsChecked == true;
         s.MuteMicOnPresent = ChkMuteMic.IsChecked == true;

@@ -53,8 +53,18 @@ public partial class App : Application
             args.Handled = false;
         };
 
-        if (e.Args.Any(a => a.Equals("--open-settings", StringComparison.OrdinalIgnoreCase)))
+        bool openOnStart = !_engine.Settings.HasCompletedFirstRun
+            || e.Args.Any(a => a.Equals("--open-settings", StringComparison.OrdinalIgnoreCase));
+
+        if (openOnStart)
+        {
+            if (!_engine.Settings.HasCompletedFirstRun)
+            {
+                _engine.Settings.HasCompletedFirstRun = true;
+                _engine.SaveSettings();
+            }
             OpenSettings();
+        }
     }
 
     private void OnTrayMouseClick(object? sender, MouseEventArgs e)
@@ -98,7 +108,23 @@ public partial class App : Application
             return;
         }
         _settingsWindow = new SettingsWindow(_engine);
-        _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+        _settingsWindow.Closed += (_, _) =>
+        {
+            _settingsWindow = null;
+            if (_engine != null && !_engine.Settings.HasShownTrayMinimizeTip && _trayIcon != null)
+            {
+                _engine.Settings.HasShownTrayMinimizeTip = true;
+                _engine.SaveSettings();
+                _trayIcon.ShowBalloonTip(
+                    4500,
+                    "StageShield",
+                    L10n.Tr(
+                        "StageShield 已隐藏到右下角系统托盘，点击盾牌图标即可随时打开。",
+                        "StageShield 已隱藏至右下角系統匣，點擊盾牌圖示即可隨時開啟。",
+                        "StageShield is still running in the system tray. Click the shield icon anytime to open it."),
+                    ToolTipIcon.Info);
+            }
+        };
         _settingsWindow.Show();
         _settingsWindow.Activate();
     }

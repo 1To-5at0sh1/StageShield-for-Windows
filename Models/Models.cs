@@ -104,15 +104,21 @@ public sealed class AppSettings
     public string GitHubRepo { get; set; } = string.Empty;
     public DateTimeOffset? LastUpdateCheck { get; set; }
 
-    // Displays
+    // First-run onboarding UX
+    public bool HasCompletedFirstRun { get; set; } = false;
+    public bool HasShownTrayMinimizeTip { get; set; } = false;
+
+    // Displays & clean desktop
     public DisplayScope Scope { get; set; } = DisplayScope.AllDisplays;
     public string TargetDisplayName { get; set; } = string.Empty;
     public bool HideDesktopIcons { get; set; } = true;
     public bool SolidPresentationWallpaper { get; set; } = true;
+    public bool ShowAllowedDesktopIcons { get; set; } = true;
     public string PresentationBgColor { get; set; } = "#0B0D12";
 
     // Apps & Taskbar
     public BlockStrategy Strategy { get; set; } = BlockStrategy.ScreenShareInvisible;
+    public bool FilterTaskbarToAllowedApps { get; set; } = true;
     public bool AutoHideTaskbar { get; set; } = false;
     public List<string> AllowedProcesses { get; set; } = DefaultAllowedProcesses();
     public List<string> BlockedProcesses { get; set; } = DefaultBlockedProcesses();
@@ -166,6 +172,7 @@ public sealed class PresentationSnapshot
     public string? PreviousInputDeviceId { get; set; }
     public List<long> CloakedWindowHandles { get; set; } = new();
     public List<long> HiddenWindowHandles { get; set; } = new();
+    public List<long> HiddenTaskbarHandles { get; set; } = new();
 }
 
 public static class SettingsStore
