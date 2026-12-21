@@ -3,6 +3,7 @@ using System.IO;
 using System.Net.Http;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -121,6 +122,7 @@ public static class TaskbarFilterController
 
 public sealed class WallpaperCurtainManager
 {
+    private static readonly IntPtr HwndBottom = new(1);
     private readonly List<Window> _curtains = new();
 
     public void Show(
@@ -128,7 +130,8 @@ public sealed class WallpaperCurtainManager
         string targetDeviceName,
         string hexColor,
         bool showAllowedIcons,
-        IEnumerable<string> allowedProcesses)
+        IEnumerable<string> allowedProcesses,
+        IReadOnlyList<InstalledAppEntry> installedApps)
     {
         Hide();
         var targets = scope == DisplayScope.AllDisplays
@@ -141,10 +144,15 @@ public sealed class WallpaperCurtainManager
         try { color = (Color)ColorConverter.ConvertFromString(hexColor); }
         catch { color = Color.FromRgb(11, 13, 18); }
 
-        var allowedItems = showAllowedIcons ? ResolveAllowedItems(allowedProcesses) : new List<(string Name, string ExePath, ImageSource? Icon)>();
+        var desktopShortcuts = showAllowedIcons
+            ? ResolveAllowedDesktopShortcuts(allowedProcesses, installedApps)
+            : new List<(string Label, string LaunchTarget, string Arguments, ImageSource? Icon)>();
 
         foreach (var screen in targets)
         {
+            // Strictly use WorkingArea so the Windows Taskbar is NEVER covered or suppressed!
+            var work = screen.WorkingArea;
+
             var w = new Window
             {
                 WindowStyle = WindowStyle.None,
@@ -153,34 +161,34 @@ public sealed class WallpaperCurtainManager
                 ShowActivated = false,
                 AllowsTransparency = false,
                 Background = new SolidColorBrush(color),
-                Left = screen.Bounds.Left,
-                Top = screen.Bounds.Top,
-                Width = screen.Bounds.Width,
-                Height = screen.Bounds.Height,
-                Topmost = false
+                Topmost = false,
+                Left = work.Left,
+                Top = work.Top,
+                Width = 400,
+                Height = 300
             };
 
-            if (allowedItems.Count > 0)
+            if (desktopShortcuts.Count > 0)
             {
                 var panel = new WrapPanel
                 {
                     Orientation = System.Windows.Controls.Orientation.Vertical,
-                    Margin = new Thickness(28, 28, 28, 68),
+                    Margin = new Thickness(22, 22, 22, 22),
                     VerticalAlignment = VerticalAlignment.Top,
                     HorizontalAlignment = System.Windows.HorizontalAlignment.Left
                 };
 
-                foreach (var item in allowedItems)
+                foreach (var item in desktopShortcuts)
                 {
                     var tile = new System.Windows.Controls.Button
                     {
-                        Width = 88,
-                        Height = 90,
-                        Margin = new Thickness(8),
+                        Width = 92,
+                        Height = 94,
+                        Margin = new Thickness(6),
                         Background = Brushes.Transparent,
                         BorderThickness = new Thickness(0),
                         Cursor = System.Windows.Input.Cursors.Hand,
-                        Tag = item.ExePath
+                        ToolTip = item.Label
                     };
 
                     var stack = new StackPanel { HorizontalAlignment = System.Windows.HorizontalAlignment.Center };
@@ -208,21 +216,27 @@ public sealed class WallpaperCurtainManager
 
                     stack.Children.Add(new TextBlock
                     {
-                        Text = item.Name,
-                        Foreground = new SolidColorBrush(Color.FromRgb(229, 231, 235)),
+                        Text = item.Label,
+                        Foreground = new SolidColorBrush(Color.FromRgb(243, 244, 246)),
                         FontSize = 11.5,
                         TextAlignment = TextAlignment.Center,
                         TextTrimming = TextTrimming.CharacterEllipsis,
-                        MaxWidth = 80
+                        MaxWidth = 84
                     });
 
                     tile.Content = stack;
+                    var targetExe = item.LaunchTarget;
+                    var targetArgs = item.Arguments;
                     tile.Click += (_, _) =>
                     {
                         try
                         {
-                            if (!string.IsNullOrEmpty(item.ExePath))
-                                Process.Start(new ProcessStartInfo(item.ExePath) { UseShellExecute = true });
+                            Process.Start(new ProcessStartInfo
+                            {
+                                FileName = targetExe,
+                                Arguments = targetArgs,
+                                UseShellExecute = true
+                            });
                         }
                         catch { }
                     };
@@ -233,62 +247,107 @@ public sealed class WallpaperCurtainManager
                 w.Content = panel;
             }
 
+            w.SourceInitialized += (_, _) =>
+            {
+                var hwnd = new WindowInteropHelper(w).Handle;
+                // Hide curtain from Alt+Tab via WS_EX_TOOLWINDOW
+                int exStyle = NativeWin32.GetWindowLong(hwnd, NativeWin32.GwlExStyle);
+                NativeWin32.SetWindowLong(hwnd, NativeWin32.GwlExStyle, exStyle | NativeWin32.WsExToolWindow);
+
+                // Pin permanently at HWND_BOTTOM via WM_WINDOWPOSCHANGING so clicking icons NEVER covers open windows or taskbar
+                var source = HwndSource.FromHwnd(hwnd);
+                source?.AddHook((IntPtr _, int msg, IntPtr _, IntPtr lParam, ref bool _) =>
+                {
+                    if (msg == NativeWin32.WmWindowPosChanging && lParam != IntPtr.Zero)
+                    {
+                        var wp = Marshal.PtrToStructure<NativeWin32.WindowPos>(lParam);
+                        wp.hwndInsertAfter = HwndBottom;
+                        Marshal.StructureToPtr(wp, lParam, false);
+                    }
+                    return IntPtr.Zero;
+                });
+
+                // Position using exact physical pixels of WorkingArea (excludes taskbar on any DPI scaling)
+                NativeWin32.SetWindowPos(
+                    hwnd, HwndBottom,
+                    work.Left, work.Top, work.Width, work.Height,
+                    NativeWin32.SwpNoActivate);
+            };
+
             w.Show();
-            var hwnd = new WindowInteropHelper(w).Handle;
-            SetWindowPos(hwnd, new IntPtr(1), screen.Bounds.Left, screen.Bounds.Top, screen.Bounds.Width, screen.Bounds.Height, 0x0010);
             _curtains.Add(w);
         }
     }
 
-    private static List<(string Name, string ExePath, ImageSource? Icon)> ResolveAllowedItems(IEnumerable<string> allowedProcesses)
+    private static List<(string Label, string LaunchTarget, string Arguments, ImageSource? Icon)> ResolveAllowedDesktopShortcuts(
+        IEnumerable<string> allowedProcesses,
+        IReadOnlyList<InstalledAppEntry> installedApps)
     {
-        var results = new List<(string Name, string ExePath, ImageSource? Icon)>();
+        var results = new List<(string Label, string LaunchTarget, string Arguments, ImageSource? Icon)>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        // 1. Always keep File Explorer ("此电脑 / File Explorer") as the first desktop icon!
+        string explorerExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        if (File.Exists(explorerExe))
+        {
+            results.Add((
+                L10n.Tr("文件资源管理器", "檔案總管", "File Explorer"),
+                explorerExe,
+                "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
+                ExtractIconImage(explorerExe)));
+            seen.Add("explorer");
+        }
+
+        var installedMap = installedApps
+            .GroupBy(a => a.ProcessName, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+        // 2. Add all green Allowed apps installed on this PC (whether already running or not)
         foreach (var raw in allowedProcesses)
         {
             var procName = raw.Trim();
             if (string.IsNullOrEmpty(procName) || !seen.Add(procName)) continue;
 
             string? exePath = null;
-            try
+            string label = procName;
+
+            if (installedMap.TryGetValue(procName, out var entry))
             {
-                var running = Process.GetProcessesByName(procName);
-                foreach (var p in running)
+                if (File.Exists(entry.ExePath)) exePath = entry.ExePath;
+                if (!string.IsNullOrWhiteSpace(entry.DisplayName)) label = entry.DisplayName;
+            }
+
+            if (string.IsNullOrEmpty(exePath))
+            {
+                foreach (var p in Process.GetProcessesByName(procName))
                 {
-                    try
-                    {
-                        exePath ??= p.MainModule?.FileName;
-                    }
+                    try { exePath ??= NativeWin32.TryGetProcessPath(p.Id); }
                     catch { }
                     finally { p.Dispose(); }
                 }
             }
-            catch { }
 
-            if (string.IsNullOrEmpty(exePath))
-                continue;
-
-            ImageSource? iconSource = null;
-            try
-            {
-                using var ico = System.Drawing.Icon.ExtractAssociatedIcon(exePath);
-                if (ico != null)
-                {
-                    var bmp = Imaging.CreateBitmapSourceFromHIcon(
-                        ico.Handle,
-                        Int32Rect.Empty,
-                        BitmapSizeOptions.FromWidthAndHeight(48, 48));
-                    bmp.Freeze();
-                    iconSource = bmp;
-                }
-            }
-            catch { }
-
-            results.Add((procName, exePath, iconSource));
+            if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) continue;
+            results.Add((label, exePath, string.Empty, ExtractIconImage(exePath)));
         }
 
         return results;
+    }
+
+    private static ImageSource? ExtractIconImage(string exePath)
+    {
+        try
+        {
+            using var ico = System.Drawing.Icon.ExtractAssociatedIcon(exePath);
+            if (ico == null) return null;
+            var bmp = Imaging.CreateBitmapSourceFromHIcon(
+                ico.Handle,
+                Int32Rect.Empty,
+                BitmapSizeOptions.FromWidthAndHeight(48, 48));
+            bmp.Freeze();
+            return bmp;
+        }
+        catch { return null; }
     }
 
     public void Hide()
@@ -299,9 +358,6 @@ public sealed class WallpaperCurtainManager
         }
         _curtains.Clear();
     }
-
-    [DllImport("user32.dll")]
-    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
 }
 
 public static class TaskbarController
@@ -317,7 +373,7 @@ public static class TaskbarController
         var data = new NativeWin32.AppBarData
         {
             CbSize = Marshal.SizeOf<NativeWin32.AppBarData>(),
-            LParam = autoHide ? NativeWin32.AbsAutoHide : 0
+            LParam = autoHide ? (NativeWin32.AbsAutoHide | NativeWin32.AbsAlwaysOnTop) : NativeWin32.AbsAlwaysOnTop
         };
         NativeWin32.SHAppBarMessage(NativeWin32.AbmSetState, ref data);
     }
@@ -404,14 +460,13 @@ public static class StartupController
     }
 }
 
-
 public static class InstalledAppsScanner
 {
     private static readonly string[] IgnoredKeywords =
     {
-        "uninstall", "unins0", "setup", "installer", "update", "updater",
-        "redist", "vcredist", "crashpad", "helper", "service", "daemon",
-        "elevate", "launcher_helper", "readme", "website", "license"
+        "uninstall", "unins0", "setup", "installer", "updater",
+        "redist", "vcredist", "crashpad", "crashreporter", "helper",
+        "service", "daemon", "elevate", "readme", "website", "license"
     };
 
     public static List<InstalledAppEntry> ScanInstalledApps()
@@ -426,10 +481,12 @@ public static class InstalledAppsScanner
 
             string procName = Path.GetFileNameWithoutExtension(exePath);
             if (string.IsNullOrWhiteSpace(procName) || procName.Length < 2) return;
+            if (AppGuardController.IsSystemProtectedProcess(procName)) return;
 
             string lowerProc = procName.ToLowerInvariant();
             string lowerDisp = (displayName ?? string.Empty).ToLowerInvariant();
-            if (IgnoredKeywords.Any(k => lowerProc.Contains(k) || lowerDisp.Contains(k))) return;
+            if (lowerProc == "update" || IgnoredKeywords.Any(k => lowerProc.Contains(k) || lowerDisp.Contains(k)))
+                return;
 
             string lowerPath = exePath.ToLowerInvariant();
             if (lowerPath.Contains(@"\windows\system32\") &&
@@ -439,7 +496,7 @@ public static class InstalledAppsScanner
                 return;
 
             string friendly = string.IsNullOrWhiteSpace(displayName) ? procName : displayName.Trim();
-            if (!map.ContainsKey(procName))
+            if (!map.TryGetValue(procName, out var existing))
             {
                 map[procName] = new InstalledAppEntry
                 {
@@ -448,23 +505,36 @@ public static class InstalledAppsScanner
                     ExePath = exePath
                 };
             }
+            else if (string.Equals(existing.DisplayName, existing.ProcessName, StringComparison.OrdinalIgnoreCase)
+                     && !string.Equals(friendly, procName, StringComparison.OrdinalIgnoreCase))
+            {
+                existing.DisplayName = friendly;
+            }
         }
 
-        // 1. Scan currently running GUI processes
+        // 1. Scan ALL running user processes via QueryFullProcessImageName (catches tray-minimized WeChat/QQ/Telegram!)
         foreach (var p in Process.GetProcesses())
         {
             try
             {
-                if (p.Id == Environment.ProcessId || p.MainWindowHandle == IntPtr.Zero) continue;
-                string? path = p.MainModule?.FileName;
+                if (p.Id <= 4 || p.Id == Environment.ProcessId) continue;
+                if (AppGuardController.IsSystemProtectedProcess(p.ProcessName)) continue;
+
+                string? path = NativeWin32.TryGetProcessPath(p.Id);
+                if (string.IsNullOrEmpty(path)) continue;
+
+                string lowerPath = path.ToLowerInvariant();
+                if (lowerPath.Contains(@"\windows\system32\") || lowerPath.Contains(@"\windows\syswow64\"))
+                {
+                    if (!p.ProcessName.Equals("notepad", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                }
+
                 string friendly = p.ProcessName;
                 try
                 {
-                    if (!string.IsNullOrEmpty(path))
-                    {
-                        var desc = FileVersionInfo.GetVersionInfo(path).FileDescription;
-                        if (!string.IsNullOrWhiteSpace(desc)) friendly = desc;
-                    }
+                    var desc = FileVersionInfo.GetVersionInfo(path).FileDescription;
+                    if (!string.IsNullOrWhiteSpace(desc)) friendly = desc;
                 }
                 catch { }
                 TryAdd(path, friendly);
@@ -473,7 +543,7 @@ public static class InstalledAppsScanner
             finally { p.Dispose(); }
         }
 
-        // 2. Scan Start Menu & Desktop shortcuts (.lnk) via late-bound WScript.Shell (zero NuGet deps)
+        // 2. Scan Start Menu & Desktop shortcuts (.lnk), resolving Squirrel Update.exe --processStart <App>.exe
         try
         {
             var shellType = Type.GetTypeFromProgID("WScript.Shell");
@@ -501,9 +571,16 @@ public static class InstalledAppsScanner
                             try
                             {
                                 dynamic shortcut = shell.CreateShortcut(lnk);
-                                string target = shortcut.TargetPath ?? string.Empty;
+                                string target = (shortcut.TargetPath as string ?? string.Empty).Trim();
+                                string args = (shortcut.Arguments as string ?? string.Empty).Trim();
                                 string name = Path.GetFileNameWithoutExtension(lnk);
-                                TryAdd(target, name);
+
+                                if (target.EndsWith(@"\Update.exe", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    target = ResolveSquirrelTarget(target, args) ?? string.Empty;
+                                }
+                                if (!string.IsNullOrEmpty(target) && File.Exists(target))
+                                    TryAdd(target, name);
                             }
                             catch { }
                         }
@@ -514,7 +591,41 @@ public static class InstalledAppsScanner
         }
         catch { }
 
-        // 3. Scan Registry Uninstall keys for DisplayIcon executable paths
+        // 3. Scan Registry App Paths (catches WeChat, QQ, Chrome, Office, etc.)
+        var appPathRoots = new[]
+        {
+            (Registry.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"),
+            (Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths")
+        };
+        foreach (var (hive, subPath) in appPathRoots)
+        {
+            try
+            {
+                using var baseKey = hive.OpenSubKey(subPath);
+                if (baseKey == null) continue;
+                foreach (var subName in baseKey.GetSubKeyNames())
+                {
+                    try
+                    {
+                        using var sub = baseKey.OpenSubKey(subName);
+                        var exe = (sub?.GetValue(null) as string)?.Trim().Trim('"');
+                        if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) continue;
+                        string friendly = Path.GetFileNameWithoutExtension(exe);
+                        try
+                        {
+                            var desc = FileVersionInfo.GetVersionInfo(exe).FileDescription;
+                            if (!string.IsNullOrWhiteSpace(desc)) friendly = desc;
+                        }
+                        catch { }
+                        TryAdd(exe, friendly);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
+        // 4. Scan Registry Uninstall keys (DisplayIcon + InstallLocation)
         var regRoots = new[]
         {
             (Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
@@ -534,10 +645,29 @@ public static class InstalledAppsScanner
                     {
                         using var sub = baseKey.OpenSubKey(name);
                         var disp = sub?.GetValue("DisplayName") as string;
+                        if (string.IsNullOrWhiteSpace(disp)) continue;
+
+                        string? exe = null;
                         var icon = sub?.GetValue("DisplayIcon") as string;
-                        if (string.IsNullOrWhiteSpace(disp) || string.IsNullOrWhiteSpace(icon)) continue;
-                        var exe = icon.Split(',')[0].Trim().Trim('"');
-                        TryAdd(exe, disp);
+                        if (!string.IsNullOrWhiteSpace(icon))
+                        {
+                            var candidate = icon.Split(',')[0].Trim().Trim('"');
+                            if (candidate.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(candidate))
+                                exe = candidate;
+                        }
+
+                        if (string.IsNullOrEmpty(exe))
+                        {
+                            var installLoc = (sub?.GetValue("InstallLocation") as string)?.Trim().Trim('"');
+                            if (!string.IsNullOrEmpty(installLoc) && Directory.Exists(installLoc))
+                            {
+                                exe = Directory.EnumerateFiles(installLoc, "*.exe", SearchOption.TopDirectoryOnly)
+                                    .FirstOrDefault(f => !IgnoredKeywords.Any(k => Path.GetFileNameWithoutExtension(f).Contains(k, StringComparison.OrdinalIgnoreCase)));
+                            }
+                        }
+
+                        if (!string.IsNullOrEmpty(exe))
+                            TryAdd(exe, disp);
                     }
                     catch { }
                 }
@@ -549,86 +679,367 @@ public static class InstalledAppsScanner
             .OrderBy(a => a.DisplayName, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
     }
+
+    private static string? ResolveSquirrelTarget(string updateExePath, string arguments)
+    {
+        try
+        {
+            string? dir = Path.GetDirectoryName(updateExePath);
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
+
+            string? targetExeName = null;
+            var parts = arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < parts.Length - 1; i++)
+            {
+                if (parts[i].Equals("--processStart", StringComparison.OrdinalIgnoreCase))
+                {
+                    targetExeName = parts[i + 1].Trim('"');
+                    break;
+                }
+            }
+
+            foreach (var appDir in Directory.EnumerateDirectories(dir, "app-*").OrderByDescending(d => d))
+            {
+                if (!string.IsNullOrEmpty(targetExeName))
+                {
+                    var candidate = Path.Combine(appDir, targetExeName);
+                    if (File.Exists(candidate)) return candidate;
+                }
+                var firstExe = Directory.EnumerateFiles(appDir, "*.exe", SearchOption.TopDirectoryOnly).FirstOrDefault();
+                if (!string.IsNullOrEmpty(firstExe)) return firstExe;
+            }
+        }
+        catch { }
+        return null;
+    }
+}
+
+public sealed class RealTimeWindowHook : IDisposable
+{
+    private readonly NativeWin32.WinEventDelegate _proc;
+    private IntPtr _hookFg;
+    private IntPtr _hookShow;
+
+    public RealTimeWindowHook(Action onWindowActivity)
+    {
+        _proc = (_, _, hwnd, idObject, _, _, _) =>
+        {
+            if (hwnd != IntPtr.Zero && idObject == 0)
+                onWindowActivity();
+        };
+    }
+
+    public void Start()
+    {
+        Stop();
+        uint flags = NativeWin32.WinEventOutOfContext | NativeWin32.WinEventSkipOwnProcess;
+        _hookFg = NativeWin32.SetWinEventHook(NativeWin32.EventSystemForeground, NativeWin32.EventSystemForeground, IntPtr.Zero, _proc, 0, 0, flags);
+        _hookShow = NativeWin32.SetWinEventHook(NativeWin32.EventObjectShow, NativeWin32.EventObjectShow, IntPtr.Zero, _proc, 0, 0, flags);
+    }
+
+    public void Stop()
+    {
+        if (_hookFg != IntPtr.Zero) { NativeWin32.UnhookWinEvent(_hookFg); _hookFg = IntPtr.Zero; }
+        if (_hookShow != IntPtr.Zero) { NativeWin32.UnhookWinEvent(_hookShow); _hookShow = IntPtr.Zero; }
+    }
+
+    public void Dispose() => Stop();
 }
 
 public static class AppGuardController
 {
     private static readonly int SelfPid = Environment.ProcessId;
+    private static IntPtr _altBypassedHwnd = IntPtr.Zero;
+    private static readonly Dictionary<string, DateTimeOffset> LastNotifyAt = new(StringComparer.OrdinalIgnoreCase);
+
+    // Core Windows Shell & OS processes that MUST NEVER be terminated or stripped from the taskbar
+    private static readonly HashSet<string> ProtectedProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "explorer", "StageShield", "dwm", "ShellExperienceHost", "StartMenuExperienceHost",
+        "SearchHost", "SearchApp", "TextInputHost", "sihost", "taskhostw", "ctfmon", "conhost",
+        "ApplicationFrameHost", "System", "Idle", "svchost", "csrss", "winlogon", "wininit",
+        "services", "lsass", "smss", "fontdrvhost", "RuntimeBroker", "dllhost", "smartscreen",
+        "SecurityHealthSystray", "audiodg", "spoolsv", "WmiPrvSE"
+    };
+
+    // Process-family alias groups so blocking one name catches launcher/UI companion processes automatically
+    private static readonly string[][] ProcessAliasFamilies =
+    {
+        new[] { "WeChat", "Weixin", "WeChatApp", "WeChatAppEx", "WeChatPlayer" },
+        new[] { "WXWork", "WXWorkWeb" },
+        new[] { "QQ", "TIM", "QQConnect" },
+        new[] { "WhatsApp", "WhatsApp.Root" },
+        new[] { "Feishu", "Lark" },
+        new[] { "Teams", "ms-teams" },
+        new[] { "OUTLOOK", "olk", "HxOutlook", "HxTsr" },
+        new[] { "Photos", "Microsoft.Photos" },
+        new[] { "StickyNotes", "Microsoft.Notes" }
+    };
+
+    public static bool IsSystemProtectedProcess(string? processName) =>
+        string.IsNullOrWhiteSpace(processName) || ProtectedProcesses.Contains(processName.Trim());
+
+    private static HashSet<string> ExpandBlockedSet(IEnumerable<string> rawBlocked)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in rawBlocked)
+        {
+            var clean = raw?.Trim().Replace(".exe", "", StringComparison.OrdinalIgnoreCase) ?? string.Empty;
+            if (string.IsNullOrEmpty(clean) || IsSystemProtectedProcess(clean)) continue;
+            set.Add(clean);
+
+            foreach (var family in ProcessAliasFamilies)
+            {
+                if (family.Any(m => m.Equals(clean, StringComparison.OrdinalIgnoreCase)))
+                {
+                    foreach (var member in family)
+                        if (!IsSystemProtectedProcess(member)) set.Add(member);
+                }
+            }
+        }
+        return set;
+    }
 
     public static List<string> Enforce(
         IEnumerable<string> blockedProcesses,
+        IReadOnlyList<InstalledAppEntry> installedApps,
         BlockStrategy strategy,
         bool filterTaskbar,
         PresentationSnapshot snapshot)
     {
-        var blockedEvents = new List<string>();
-        var blockedList = blockedProcesses
-            .Where(p => !string.IsNullOrWhiteSpace(p))
-            .Select(p => p.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        if (blockedList.Count == 0) return blockedEvents;
+        var notifiedEvents = new List<string>();
+        var blockedSet = ExpandBlockedSet(blockedProcesses);
+        if (blockedSet.Count == 0) return notifiedEvents;
 
-        bool altHeld = (NativeWin32.GetAsyncKeyState(0x12) & 0x8000) != 0;
-
-        foreach (var proc in Process.GetProcesses())
+        // Also match child executables inside blocked app installation folders (excluding shared OS directories)
+        var blockedDirs = new List<string>();
+        string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        foreach (var entry in installedApps)
         {
+            if (!blockedSet.Contains(entry.ProcessName)) continue;
+            var dir = Path.GetDirectoryName(entry.ExePath);
+            if (string.IsNullOrEmpty(dir) || dir.StartsWith(winDir, StringComparison.OrdinalIgnoreCase)) continue;
+            if (dir.Split(Path.DirectorySeparatorChar).Length >= 3)
+                blockedDirs.Add(dir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar);
+        }
+
+        bool IsPidBlocked(int pid, out string matchedName)
+        {
+            matchedName = string.Empty;
+            if (pid <= 4 || pid == SelfPid) return false;
+            string procName = string.Empty;
             try
             {
-                if (proc.Id == SelfPid) continue;
-                var pn = proc.ProcessName;
-                if (!blockedList.Any(b => string.Equals(pn, b, StringComparison.OrdinalIgnoreCase)))
-                    continue;
+                using var p = Process.GetProcessById(pid);
+                procName = p.ProcessName;
+            }
+            catch { return false; }
 
-                if (strategy == BlockStrategy.StrictClean)
-                {
-                    try
-                    {
-                        proc.Kill(entireProcessTree: false);
-                        blockedEvents.Add(pn);
-                    }
-                    catch { }
-                    continue;
-                }
+            if (IsSystemProtectedProcess(procName)) return false;
+            if (blockedSet.Contains(procName))
+            {
+                matchedName = procName;
+                return true;
+            }
 
-                var hwnd = proc.MainWindowHandle;
-                if (hwnd == IntPtr.Zero) continue;
-
-                if (filterTaskbar)
+            if (blockedDirs.Count > 0)
+            {
+                var path = NativeWin32.TryGetProcessPath(pid);
+                if (!string.IsNullOrEmpty(path) &&
+                    blockedDirs.Any(d => path.StartsWith(d, StringComparison.OrdinalIgnoreCase)))
                 {
-                    long handle = hwnd.ToInt64();
-                    if (!snapshot.HiddenTaskbarHandles.Contains(handle) && TaskbarFilterController.HideTab(hwnd))
-                        snapshot.HiddenTaskbarHandles.Add(handle);
-                }
-
-                if (strategy == BlockStrategy.ScreenShareInvisible)
-                {
-                    if (NativeWin32.SetWindowDisplayAffinity(hwnd, NativeWin32.AffinityExcludeFromCapture))
-                    {
-                        long handle = hwnd.ToInt64();
-                        if (!snapshot.CloakedWindowHandles.Contains(handle))
-                            snapshot.CloakedWindowHandles.Add(handle);
-                    }
-                }
-                else if (strategy == BlockStrategy.KeepRunning && !altHeld)
-                {
-                    if (NativeWin32.IsWindowVisible(hwnd))
-                    {
-                        NativeWin32.ShowWindow(hwnd, NativeWin32.SwMinimize);
-                        long handle = hwnd.ToInt64();
-                        if (!snapshot.HiddenWindowHandles.Contains(handle))
-                            snapshot.HiddenWindowHandles.Add(handle);
-                    }
+                    matchedName = procName;
+                    return true;
                 }
             }
-            catch { }
-            finally { proc.Dispose(); }
+            return false;
         }
-        return blockedEvents;
+
+        void RecordNotificationOnce(string procName)
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (!LastNotifyAt.TryGetValue(procName, out var prev) || (now - prev).TotalSeconds >= 4)
+            {
+                LastNotifyAt[procName] = now;
+                notifiedEvents.Add(procName);
+            }
+        }
+
+        // MODE 1: StrictClean — Immediately terminate blocked apps and any accidental relaunches
+        if (strategy == BlockStrategy.StrictClean)
+        {
+            // Close UWP ApplicationFrameWindow wrappers hosting blocked Store apps first
+            NativeWin32.EnumWindows((hwnd, _) =>
+            {
+                if (!NativeWin32.IsWindowVisible(hwnd)) return true;
+                if (IsUwpFrameHostingBlockedApp(hwnd, IsPidBlocked, out int uwpPid, out string uwpName))
+                {
+                    KillPidSafely(uwpPid);
+                    NativeWin32.PostMessage(hwnd, NativeWin32.WmClose, IntPtr.Zero, IntPtr.Zero);
+                    RecordNotificationOnce(uwpName);
+                }
+                return true;
+            }, IntPtr.Zero);
+
+            foreach (var proc in Process.GetProcesses())
+            {
+                try
+                {
+                    if (proc.Id <= 4 || proc.Id == SelfPid) continue;
+                    var pn = proc.ProcessName;
+                    if (IsSystemProtectedProcess(pn)) continue;
+
+                    bool match = blockedSet.Contains(pn);
+                    if (!match && blockedDirs.Count > 0)
+                    {
+                        var path = NativeWin32.TryGetProcessPath(proc.Id);
+                        if (!string.IsNullOrEmpty(path))
+                            match = blockedDirs.Any(d => path.StartsWith(d, StringComparison.OrdinalIgnoreCase));
+                    }
+
+                    if (!match) continue;
+
+                    if (KillProcessSafely(proc))
+                        RecordNotificationOnce(pn);
+                }
+                catch { }
+                finally { proc.Dispose(); }
+            }
+
+            return notifiedEvents;
+        }
+
+        // MODE 2: KeepRunning — Intercept ALL visible top-level windows so they never display, keeping apps running silently in background
+        bool altHeld = (NativeWin32.GetAsyncKeyState(0x12) & 0x8000) != 0;
+        IntPtr fg = NativeWin32.GetForegroundWindow();
+
+        if (_altBypassedHwnd != IntPtr.Zero && fg != _altBypassedHwnd && !altHeld)
+            _altBypassedHwnd = IntPtr.Zero;
+
+        bool snapshotDirty = false;
+
+        NativeWin32.EnumWindows((hwnd, _) =>
+        {
+            if (!NativeWin32.IsWindowVisible(hwnd)) return true;
+
+            NativeWin32.GetWindowThreadProcessId(hwnd, out uint rawPid);
+            int pid = (int)rawPid;
+
+            bool blocked = IsPidBlocked(pid, out string matchedName);
+            if (!blocked && IsUwpFrameHostingBlockedApp(hwnd, IsPidBlocked, out _, out string uwpName))
+            {
+                blocked = true;
+                matchedName = uwpName;
+            }
+
+            if (!blocked) return true;
+
+            if (altHeld && hwnd == fg)
+            {
+                _altBypassedHwnd = hwnd;
+                return true;
+            }
+            if (hwnd == _altBypassedHwnd)
+                return true;
+
+            long handleVal = hwnd.ToInt64();
+            if (filterTaskbar && !snapshot.HiddenTaskbarHandles.Contains(handleVal))
+            {
+                if (TaskbarFilterController.HideTab(hwnd))
+                {
+                    snapshot.HiddenTaskbarHandles.Add(handleVal);
+                    snapshotDirty = true;
+                }
+            }
+
+            // Hide window completely from screen, taskbar, and Alt+Tab while keeping process alive silently in background
+            NativeWin32.ShowWindow(hwnd, NativeWin32.SwHide);
+            if (!snapshot.HiddenWindowHandles.Contains(handleVal))
+            {
+                snapshot.HiddenWindowHandles.Add(handleVal);
+                snapshotDirty = true;
+            }
+            RecordNotificationOnce(matchedName);
+            return true;
+        }, IntPtr.Zero);
+
+        if (snapshotDirty)
+            SettingsStore.SaveSnapshot(snapshot);
+
+        return notifiedEvents;
+    }
+
+    private delegate bool PidBlockedChecker(int pid, out string matchedName);
+
+    private static bool IsUwpFrameHostingBlockedApp(IntPtr frameHwnd, PidBlockedChecker checker, out int childPid, out string matchedName)
+    {
+        childPid = 0;
+        matchedName = string.Empty;
+
+        var cls = new StringBuilder(64);
+        NativeWin32.GetClassName(frameHwnd, cls, cls.Capacity);
+        if (!cls.ToString().Equals("ApplicationFrameWindow", StringComparison.Ordinal))
+            return false;
+
+        int foundPid = 0;
+        string foundName = string.Empty;
+        NativeWin32.EnumChildWindows(frameHwnd, (child, _) =>
+        {
+            NativeWin32.GetWindowThreadProcessId(child, out uint cpid);
+            if (cpid != 0 && checker((int)cpid, out string mName))
+            {
+                foundPid = (int)cpid;
+                foundName = mName;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+
+        if (foundPid != 0)
+        {
+            childPid = foundPid;
+            matchedName = foundName;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool KillProcessSafely(Process proc)
+    {
+        try
+        {
+            proc.Kill(entireProcessTree: true);
+            return true;
+        }
+        catch
+        {
+            try { proc.Kill(entireProcessTree: false); return true; }
+            catch { return false; }
+        }
+    }
+
+    private static void KillPidSafely(int pid)
+    {
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            KillProcessSafely(p);
+        }
+        catch { }
     }
 
     public static void RestoreWindows(PresentationSnapshot snapshot)
     {
+        _altBypassedHwnd = IntPtr.Zero;
+
+        foreach (long raw in snapshot.HiddenWindowHandles)
+        {
+            var hwnd = new IntPtr(raw);
+            if (NativeWin32.IsWindow(hwnd))
+                NativeWin32.ShowWindow(hwnd, NativeWin32.SwShow);
+        }
+        snapshot.HiddenWindowHandles.Clear();
+
         foreach (long raw in snapshot.HiddenTaskbarHandles)
         {
             var hwnd = new IntPtr(raw);
@@ -636,22 +1047,6 @@ public static class AppGuardController
                 TaskbarFilterController.ShowTab(hwnd);
         }
         snapshot.HiddenTaskbarHandles.Clear();
-
-        foreach (long raw in snapshot.CloakedWindowHandles)
-        {
-            var hwnd = new IntPtr(raw);
-            if (NativeWin32.IsWindow(hwnd))
-                NativeWin32.SetWindowDisplayAffinity(hwnd, NativeWin32.AffinityNone);
-        }
-        snapshot.CloakedWindowHandles.Clear();
-
-        foreach (long raw in snapshot.HiddenWindowHandles)
-        {
-            var hwnd = new IntPtr(raw);
-            if (NativeWin32.IsWindow(hwnd))
-                NativeWin32.ShowWindow(hwnd, NativeWin32.SwRestore);
-        }
-        snapshot.HiddenWindowHandles.Clear();
     }
 }
 
@@ -722,7 +1117,7 @@ public static class UpdateChecker
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromMinutes(3) };
 
     public static string CurrentVersion =>
-        Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.3.0";
+        Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.4.0";
 
     public static string BundledRepoSlug
     {

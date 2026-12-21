@@ -10,6 +10,7 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
 {
     private readonly WallpaperCurtainManager _curtains = new();
     private readonly DispatcherTimer _guardTimer;
+    private readonly RealTimeWindowHook _windowHook;
     private readonly GlobalHotKeyManager _hotKeys;
 
     private bool _isPresenting;
@@ -81,7 +82,6 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
         Settings = SettingsStore.Load();
         L10n.OverrideLanguage = Settings.Language;
 
-        // Crash recovery: restore previous state if app exited unexpectedly while presenting
         var stale = SettingsStore.LoadSnapshot();
         if (stale is { IsActive: true })
         {
@@ -94,23 +94,16 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
         }
 
         RefreshHardwareLists();
-        RescanInstalledApps(seedIfFirstRun: !Settings.HasInitializedInstalledApps);
+        bool needsSeed = !Settings.HasInitializedInstalledApps ||
+                         (Settings.BlockedProcesses.Count == 0 && Settings.AllowedProcesses.Count == 0);
+        RescanInstalledApps(seedIfFirstRun: needsSeed);
         RebuildAppRules();
         SyncAudioStates();
 
-        _guardTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
-        _guardTimer.Tick += (_, _) =>
-        {
-            if (IsPresenting)
-            {
-                var intercepted = AppGuardController.Enforce(Settings.BlockedProcesses, Settings.Strategy, Settings.FilterTaskbarToAllowedApps, Snapshot);
-                if (intercepted.Count > 0)
-                {
-                    var names = string.Join(", ", intercepted.Distinct(StringComparer.OrdinalIgnoreCase));
-                    BlockedAppIntercepted?.Invoke(L10n.Tr($"已拦截封锁应用：{names}", $"已攔截封鎖應用：{names}", $"Blocked app prevented: {names}"));
-                }
-            }
-        };
+        _guardTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _guardTimer.Tick += (_, _) => RunGuardPass();
+
+        _windowHook = new RealTimeWindowHook(RunGuardPass);
 
         _hotKeys = new GlobalHotKeyManager(HandleHotKey);
         _hotKeys.RegisterAll(Settings);
@@ -119,6 +112,29 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
             (!Settings.LastUpdateCheck.HasValue || DateTimeOffset.UtcNow - Settings.LastUpdateCheck.Value > TimeSpan.FromHours(24)))
         {
             _ = CheckForUpdatesAsync(manual: false);
+        }
+    }
+
+    private void RunGuardPass()
+    {
+        if (!IsPresenting) return;
+        var intercepted = AppGuardController.Enforce(
+            Settings.BlockedProcesses,
+            InstalledApps,
+            Settings.Strategy,
+            Settings.FilterTaskbarToAllowedApps,
+            Snapshot);
+
+        if (intercepted.Count > 0)
+        {
+            var friendlyNames = intercepted
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(p => Settings.AppDisplayNames.TryGetValue(p, out var dn) ? dn : p);
+            var joined = string.Join(", ", friendlyNames);
+            var msg = Settings.Strategy == BlockStrategy.StrictClean
+                ? L10n.Tr($"已拦截并自动关闭：{joined}", $"已攔截並自動關閉：{joined}", $"Blocked & closed: {joined}")
+                : L10n.Tr($"已拦截并转入后台静默运行：{joined}", $"已攔截並轉入背景靜默執行：{joined}", $"Hidden to silent background: {joined}");
+            BlockedAppIntercepted?.Invoke(msg);
         }
     }
 
@@ -157,20 +173,26 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
         InstalledApps = InstalledAppsScanner.ScanInstalledApps();
         foreach (var app in InstalledApps)
         {
-            if (!Settings.AppDisplayNames.ContainsKey(app.ProcessName))
-                Settings.AppDisplayNames[app.ProcessName] = app.DisplayName;
+            Settings.AppDisplayNames[app.ProcessName] = app.DisplayName;
         }
+
+        // Remove any stale uninstalled default entries while keeping user-customized entries that exist
+        Settings.BlockedProcesses.RemoveAll(AppGuardController.IsSystemProtectedProcess);
 
         if (seedIfFirstRun)
         {
-            Settings.AllowedProcesses.Clear();
-            Settings.BlockedProcesses.Clear();
             foreach (var app in InstalledApps)
             {
                 if (AppSettings.KnownBlockedSeeds.Contains(app.ProcessName))
-                    Settings.BlockedProcesses.Add(app.ProcessName);
+                {
+                    if (!Settings.BlockedProcesses.Contains(app.ProcessName, StringComparer.OrdinalIgnoreCase))
+                        Settings.BlockedProcesses.Add(app.ProcessName);
+                }
                 else if (AppSettings.KnownAllowedSeeds.Contains(app.ProcessName))
-                    Settings.AllowedProcesses.Add(app.ProcessName);
+                {
+                    if (!Settings.AllowedProcesses.Contains(app.ProcessName, StringComparer.OrdinalIgnoreCase))
+                        Settings.AllowedProcesses.Add(app.ProcessName);
+                }
             }
             Settings.HasInitializedInstalledApps = true;
             SaveSettings();
@@ -179,7 +201,8 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
 
     public void AddOrBlockInstalledApp(InstalledAppEntry entry)
     {
-        if (string.IsNullOrWhiteSpace(entry.ProcessName)) return;
+        if (string.IsNullOrWhiteSpace(entry.ProcessName) || AppGuardController.IsSystemProtectedProcess(entry.ProcessName))
+            return;
         Settings.AppDisplayNames[entry.ProcessName] = entry.DisplayName;
         if (!Settings.BlockedProcesses.Any(p => string.Equals(p, entry.ProcessName, StringComparison.OrdinalIgnoreCase)))
         {
@@ -194,9 +217,25 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
     {
         AppRules.Clear();
         foreach (var p in Settings.BlockedProcesses.Distinct(StringComparer.OrdinalIgnoreCase))
-            AppRules.Add(new AppRuleItem { ProcessName = p, DisplayName = Settings.AppDisplayNames.TryGetValue(p, out var dn) ? dn : p, IsAllowed = false });
+        {
+            if (AppGuardController.IsSystemProtectedProcess(p)) continue;
+            AppRules.Add(new AppRuleItem
+            {
+                ProcessName = p,
+                DisplayName = Settings.AppDisplayNames.TryGetValue(p, out var dn) ? dn : p,
+                IsAllowed = false
+            });
+        }
         foreach (var p in Settings.AllowedProcesses.Distinct(StringComparer.OrdinalIgnoreCase))
-            AppRules.Add(new AppRuleItem { ProcessName = p, DisplayName = Settings.AppDisplayNames.TryGetValue(p, out var dn) ? dn : p, IsAllowed = true });
+        {
+            if (AppGuardController.IsSystemProtectedProcess(p)) continue;
+            AppRules.Add(new AppRuleItem
+            {
+                ProcessName = p,
+                DisplayName = Settings.AppDisplayNames.TryGetValue(p, out var dn) ? dn : p,
+                IsAllowed = true
+            });
+        }
     }
 
     public void ToggleAppRule(AppRuleItem item)
@@ -212,7 +251,7 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
     public void AddCustomBlockedApp(string processName)
     {
         var clean = processName.Trim().Replace(".exe", "", StringComparison.OrdinalIgnoreCase);
-        if (string.IsNullOrEmpty(clean)) return;
+        if (string.IsNullOrEmpty(clean) || AppGuardController.IsSystemProtectedProcess(clean)) return;
         if (AppRules.Any(r => string.Equals(r.ProcessName, clean, StringComparison.OrdinalIgnoreCase))) return;
         Settings.BlockedProcesses.Add(clean);
         SaveSettings();
@@ -259,12 +298,14 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
     {
         if (IsPresenting) return;
         SaveSettings();
+        RescanInstalledApps(seedIfFirstRun: false);
 
         Snapshot = new PresentationSnapshot
         {
             IsActive = true,
             PreviousDesktopIconsVisible = DesktopIconsController.AreIconsVisible(),
-            PreviousTaskbarAutoHide = TaskbarController.GetState(),
+            DidModifyTaskbarAutoHide = Settings.AutoHideTaskbar,
+            PreviousTaskbarAutoHide = Settings.AutoHideTaskbar ? TaskbarController.GetState() : null,
             PreviousToastEnabled = FocusModeController.GetToastEnabled(),
             PreviousSpeakerMuted = CoreAudioController.GetMute(EDataFlow.Render),
             PreviousSpeakerVolume = CoreAudioController.GetVolumePercent(EDataFlow.Render),
@@ -281,8 +322,17 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
             DesktopIconsController.SetIconsVisible(false);
 
         if (Settings.SolidPresentationWallpaper)
-            _curtains.Show(Settings.Scope, Settings.TargetDisplayName, Settings.PresentationBgColor, Settings.ShowAllowedDesktopIcons, Settings.AllowedProcesses);
+        {
+            _curtains.Show(
+                Settings.Scope,
+                Settings.TargetDisplayName,
+                Settings.PresentationBgColor,
+                Settings.ShowAllowedDesktopIcons,
+                Settings.AllowedProcesses,
+                InstalledApps);
+        }
 
+        // Only touch taskbar auto-hide if user explicitly opted into hiding the whole taskbar
         if (Settings.AutoHideTaskbar)
             TaskbarController.SetAutoHide(true);
 
@@ -307,16 +357,12 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
         if (Settings.MuteMicOnPresent)
             CoreAudioController.SetMute(EDataFlow.Capture, true);
 
-        var intercepted = AppGuardController.Enforce(Settings.BlockedProcesses, Settings.Strategy, Settings.FilterTaskbarToAllowedApps, Snapshot);
-                if (intercepted.Count > 0)
-                {
-                    var names = string.Join(", ", intercepted.Distinct(StringComparer.OrdinalIgnoreCase));
-                    BlockedAppIntercepted?.Invoke(L10n.Tr($"已拦截封锁应用：{names}", $"已攔截封鎖應用：{names}", $"Blocked app prevented: {names}"));
-                }
+        IsPresenting = true;
+        RunGuardPass();
         SettingsStore.SaveSnapshot(Snapshot);
 
+        _windowHook.Start();
         _guardTimer.Start();
-        IsPresenting = true;
         SyncAudioStates();
         StateChanged?.Invoke();
     }
@@ -325,6 +371,7 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
     {
         if (!IsPresenting) return;
         _guardTimer.Stop();
+        _windowHook.Stop();
         RestoreFromSnapshot();
         IsPresenting = false;
         SyncAudioStates();
@@ -339,7 +386,7 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
         if (Snapshot.PreviousDesktopIconsVisible.HasValue)
             DesktopIconsController.SetIconsVisible(Snapshot.PreviousDesktopIconsVisible.Value);
 
-        if (Snapshot.PreviousTaskbarAutoHide.HasValue)
+        if (Snapshot.DidModifyTaskbarAutoHide && Snapshot.PreviousTaskbarAutoHide.HasValue)
             TaskbarController.SetAutoHide((Snapshot.PreviousTaskbarAutoHide.Value & NativeWin32.AbsAutoHide) != 0);
 
         ExplorerPrivacyController.Restore(Snapshot.PreviousShowRecent, Snapshot.PreviousShowFrequent);
@@ -401,6 +448,7 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
     public void Dispose()
     {
         _guardTimer.Stop();
+        _windowHook.Dispose();
         if (IsPresenting) RestoreFromSnapshot();
         _hotKeys.Dispose();
     }

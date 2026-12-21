@@ -49,9 +49,8 @@ public partial class SettingsWindow : Window
 
         StrategyCombo.ItemsSource = new[]
         {
-            new KeyValuePair<BlockStrategy, string>(BlockStrategy.StrictClean, L10n.Tr("彻底清洁（立即关闭 + 拦截手误启动）", "徹底清潔（立即關閉 + 攔截手誤啟動）", "Strict Clean (Force Quit + Launch Guard)")),
-            new KeyValuePair<BlockStrategy, string>(BlockStrategy.KeepRunning, L10n.Tr("保持后台运行（激活时立即最小化）", "保持背景執行（啟動時立即最小化）", "Keep Running (Auto-Minimize on Focus)")),
-            new KeyValuePair<BlockStrategy, string>(BlockStrategy.ScreenShareInvisible, L10n.Tr("共享屏幕隐身（本机可见，对方看不见）", "共享螢幕隱身（本機可見，對方看不見）", "Screen-Share Invisible (WDA_EXCLUDEFROMCAPTURE)"))
+            new KeyValuePair<BlockStrategy, string>(BlockStrategy.StrictClean, L10n.Tr("彻底清洁（静默退出 + 误启动时自动退出）", "徹底清潔（靜默退出 + 誤啟動時自動退出）", "Strict Clean (Silent Quit + Auto-Close Accidental Launch)")),
+            new KeyValuePair<BlockStrategy, string>(BlockStrategy.KeepRunning, L10n.Tr("保持后台静默运行（拦截窗口不显示，Alt+点击临时放行）", "保持背景靜默執行（攔截視窗不顯示，Alt+點擊暫時放行）", "Silent Background (Hide Windows & Taskbar, Alt+Click Bypass)"))
         };
         StrategyCombo.DisplayMemberPath = "Value";
         StrategyCombo.SelectedValuePath = "Key";
@@ -158,8 +157,8 @@ public partial class SettingsWindow : Window
         ChkAutoUpdate.Tag = L10n.Tr("每 24 小时检查一次 GitHub Releases，不发送任何隐私或遥测数据。", "每 24 小時檢查一次 GitHub Releases，不傳送任何隱私或遙測資料。", "Checks GitHub Releases with zero telemetry or personal data sent.");
         ChkHideIcons.Tag = L10n.Tr("无需重启资源管理器即可隐藏真实桌面图标，退出演讲模式后自动恢复。", "無需重啟檔案總管即可隱藏真實桌面圖示，退出簡報模式後自動恢復。", "Hides all desktop icons without restarting explorer.exe and restores them on exit.");
         ChkSolidCurtain.Tag = L10n.Tr("在目标屏幕窗口后铺设纯净深色幕布，保护个人壁纸且不影响副屏讲稿。", "在目標螢幕視窗後鋪設純淨深色幕布，保護個人桌布且不影響副螢幕講稿。", "Places a solid presentation curtain behind open windows so personal wallpapers stay hidden while secondary speaker notes stay untouched.");
-        ChkShowAllowedDesktop.Tag = L10n.Tr("在纯净幕布上显示正在运行的“绿色放行”应用图标，不会移动真实桌面文件。", "在純淨幕布上顯示正在執行的「綠色放行」應用圖示，不會移動真實桌面檔案。", "Displays clickable icons for running Allowed apps on top of the clean backdrop without moving your real desktop files.");
-        StrategyCombo.Tag = L10n.Tr("彻底清洁会立即拦截并关闭已封锁应用；共享隐身仅让对方在 Zoom/Teams/Meet 中看不见。", "徹底清潔會立即攔截並關閉已封鎖應用；共享隱身僅讓對方在 Zoom/Teams/Meet 中看不見。", "Strict Clean blocks and terminates apps immediately; Screen-Share Invisible hides them only from Zoom/Teams/Meet capture.");
+        ChkShowAllowedDesktop.Tag = L10n.Tr("在纯净幕布桌面上始终保留“文件资源管理器”及已安装的绿色放行应用图标，绝不移动真实桌面文件。", "在純淨幕布桌面上始終保留「檔案總管」及已安裝的綠色放行應用圖示，絕不移動真實桌面檔案。", "Keeps File Explorer and all installed Allowed app icons on the clean presentation desktop without moving real desktop files.");
+        StrategyCombo.Tag = L10n.Tr("彻底清洁会关闭已封锁应用并在误启动时立即退出；保持后台静默运行会拦截窗口不显示在屏幕和任务栏上，后台不断连。", "徹底清潔會關閉已封鎖應用並在誤啟動時立即退出；保持背景靜默執行會攔截視窗不顯示在螢幕和工作列上，背景不斷連。", "Strict Clean quits blocked apps and auto-closes accidental launches; Silent Background hides blocked windows completely while keeping apps alive.");
         ChkFilterTaskbar.Tag = L10n.Tr("保留开始菜单、时钟与放行应用图标，仅把红色已封锁应用从任务栏藏起来。", "保留開始功能表、時鐘與放行應用圖示，僅把紅色已封鎖應用從工作列藏起來。", "Uses native ITaskbarList so allowed apps, Start menu, and clock stay accessible while blocked apps disappear from the taskbar.");
         ChkLockOutput.Tag = L10n.Tr("防止接入无扬声器的 HDMI 投影仪时自动抢走声音输出。", "防止接入無揚聲器的 HDMI 投影機時自動搶走聲音輸出。", "Prevents HDMI projectors without speakers from hijacking your audio output.");
         ChkHideRecents.Tag = L10n.Tr("备份 ShowRecent / ShowFrequent 注册表状态，退出演讲模式后自动恢复。", "備份 ShowRecent / ShowFrequent 登錄檔狀態，退出簡報模式後自動恢復。", "Backs up ShowRecent / ShowFrequent registry flags and restores them automatically after exiting.");

@@ -352,7 +352,7 @@
             <Grid>
                 <TextBlock x:Name="TxtInspector" Text="Hover any option for details."
                            Foreground="#9CA3AF" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                <TextBlock x:Name="TxtVersionFooter" Text="StageShield for Windows v1.3.0"
+                <TextBlock x:Name="TxtVersionFooter" Text="StageShield for Windows v1.4.0"
                            Foreground="#6B7280" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"/>
             </Grid>
         </Border>

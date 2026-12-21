@@ -1,26 +1,48 @@
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace StageShield.Services;
 
 internal static class NativeWin32
 {
     internal const int SwHide = 0;
+    internal const int SwShowNoActivate = 4;
     internal const int SwShow = 5;
     internal const int SwMinimize = 6;
     internal const int SwRestore = 9;
 
-    internal const uint AffinityNone = 0;
-    internal const uint AffinityExcludeFromCapture = 0x11;
-
+    internal const int WmClose = 0x0010;
+    internal const int WmWindowPosChanging = 0x0046;
     internal const int WmHotKey = 0x0312;
+
+    internal const int GwlExStyle = -20;
+    internal const int WsExToolWindow = 0x00000080;
+
+    internal const uint SwpNoSize = 0x0001;
+    internal const uint SwpNoMove = 0x0002;
+    internal const uint SwpNoActivate = 0x0010;
+
     internal const uint AbmGetState = 0x04;
     internal const uint AbmSetState = 0x0A;
     internal const int AbsAutoHide = 0x01;
+    internal const int AbsAlwaysOnTop = 0x02;
+
+    internal const uint EventSystemForeground = 0x0003;
+    internal const uint EventObjectShow = 0x8002;
+    internal const uint WinEventOutOfContext = 0x0000;
+    internal const uint WinEventSkipOwnProcess = 0x0002;
+
+    internal const uint ProcessQueryLimitedInformation = 0x1000;
 
     internal delegate bool EnumWinCallback(IntPtr hwnd, IntPtr param);
+    internal delegate void WinEventDelegate(
+        IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
 
     [DllImport("user32.dll")]
     internal static extern bool EnumWindows(EnumWinCallback callback, IntPtr param);
+
+    [DllImport("user32.dll")]
+    internal static extern bool EnumChildWindows(IntPtr parent, EnumWinCallback callback, IntPtr param);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     internal static extern IntPtr FindWindow(string? className, string? title);
@@ -43,8 +65,28 @@ internal static class NativeWin32
     [DllImport("user32.dll")]
     internal static extern IntPtr GetForegroundWindow();
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    internal static extern int GetClassName(IntPtr hwnd, StringBuilder buffer, int maxCount);
+
     [DllImport("user32.dll")]
-    internal static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
+    internal static extern int GetWindowLong(IntPtr hwnd, int index);
+
+    [DllImport("user32.dll")]
+    internal static extern int SetWindowLong(IntPtr hwnd, int index, int newLong);
+
+    [DllImport("user32.dll")]
+    internal static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("user32.dll")]
+    internal static extern bool PostMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    internal static extern IntPtr SetWinEventHook(
+        uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventDelegate lpfnWinEventProc,
+        uint idProcess, uint idThread, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    internal static extern bool UnhookWinEvent(IntPtr hWinEventHook);
 
     [DllImport("user32.dll")]
     internal static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint vk);
@@ -54,6 +96,15 @@ internal static class NativeWin32
 
     [DllImport("user32.dll")]
     internal static extern short GetAsyncKeyState(int vk);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, int processId);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    internal static extern bool QueryFullProcessImageName(IntPtr hProcess, int flags, StringBuilder exeName, ref int size);
+
+    [DllImport("kernel32.dll")]
+    internal static extern bool CloseHandle(IntPtr handle);
 
     [DllImport("shell32.dll")]
     internal static extern uint SHAppBarMessage(uint msg, ref AppBarData data);
@@ -73,5 +124,31 @@ internal static class NativeWin32
         public uint Edge;
         public Rect Bounds;
         public int LParam;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct WindowPos
+    {
+        public IntPtr hwnd;
+        public IntPtr hwndInsertAfter;
+        public int x;
+        public int y;
+        public int cx;
+        public int cy;
+        public uint flags;
+    }
+
+    internal static string? TryGetProcessPath(int pid)
+    {
+        IntPtr h = OpenProcess(ProcessQueryLimitedInformation, false, pid);
+        if (h == IntPtr.Zero) return null;
+        try
+        {
+            var sb = new StringBuilder(1024);
+            int size = sb.Capacity;
+            return QueryFullProcessImageName(h, 0, sb, ref size) ? sb.ToString(0, size) : null;
+        }
+        catch { return null; }
+        finally { CloseHandle(h); }
     }
 }

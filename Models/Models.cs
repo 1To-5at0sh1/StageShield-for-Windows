@@ -21,9 +21,8 @@ public enum DisplayScope
 
 public enum BlockStrategy
 {
-    StrictClean,         // Force-close/quit blocked apps + block accidental launches immediately
-    KeepRunning,         // Keep alive; minimize/hide immediately on focus (Alt bypass)
-    ScreenShareInvisible // WDA_EXCLUDEFROMCAPTURE: visible locally, invisible on Zoom/Teams/Meet
+    StrictClean = 0, // Force-quit blocked apps & automatically terminate accidental launches
+    KeepRunning = 1  // Intercept windows so they never display; keep running silently in background (Alt bypass)
 }
 
 public sealed class HotKeyCombo
@@ -115,13 +114,14 @@ public sealed class AudioDeviceInfo
 
 public sealed class AppSettings
 {
+    public int SchemaVersion { get; set; } = 140;
+
     public AppLanguage Language { get; set; } = AppLanguage.System;
     public bool LaunchAtStartup { get; set; } = false;
     public bool AutoCheckUpdates { get; set; } = true;
     public string GitHubRepo { get; set; } = string.Empty;
     public DateTimeOffset? LastUpdateCheck { get; set; }
 
-    // First-run onboarding UX
     public bool HasCompletedFirstRun { get; set; } = false;
     public bool HasShownTrayMinimizeTip { get; set; } = false;
 
@@ -133,7 +133,7 @@ public sealed class AppSettings
     public bool ShowAllowedDesktopIcons { get; set; } = true;
     public string PresentationBgColor { get; set; } = "#0B0D12";
 
-    // Apps & Taskbar — default StrictClean so blocked apps are genuinely prevented from launching
+    // Apps & Taskbar
     public BlockStrategy Strategy { get; set; } = BlockStrategy.StrictClean;
     public bool FilterTaskbarToAllowedApps { get; set; } = true;
     public bool AutoHideTaskbar { get; set; } = false;
@@ -165,14 +165,15 @@ public sealed class AppSettings
     public static readonly HashSet<string> KnownAllowedSeeds = new(StringComparer.OrdinalIgnoreCase)
     {
         "POWERPNT", "chrome", "msedge", "firefox", "brave", "Code", "WindowsTerminal",
-        "Acrobat", "SumatraPDF", "Obsidian", "Notion", "Zoom", "Teams", "ms-teams", "wps", "wpp"
+        "Acrobat", "AcroRd32", "SumatraPDF", "Obsidian", "Notion", "Zoom", "Teams", "ms-teams", "wps", "wpp"
     };
 
     public static readonly HashSet<string> KnownBlockedSeeds = new(StringComparer.OrdinalIgnoreCase)
     {
-        "WeChat", "Weixin", "WeChatApp", "QQ", "TIM", "Telegram", "WhatsApp", "Discord", "Slack",
-        "OUTLOOK", "olk", "HxOutlook", "PhoneExperienceHost", "Photos", "Microsoft.Photos",
-        "notepad", "StickyNotes", "OneNote", "DingTalk", "Feishu", "Lark", "AliIM", "WXWork"
+        "WeChat", "Weixin", "WeChatApp", "WeChatAppEx", "QQ", "TIM", "Telegram", "WhatsApp",
+        "Discord", "Slack", "OUTLOOK", "olk", "HxOutlook", "PhoneExperienceHost",
+        "Photos", "Microsoft.Photos", "StickyNotes", "Microsoft.Notes", "OneNote",
+        "DingTalk", "Feishu", "Lark", "AliIM", "WXWork"
     };
 }
 
@@ -180,6 +181,7 @@ public sealed class PresentationSnapshot
 {
     public bool IsActive { get; set; }
     public bool? PreviousDesktopIconsVisible { get; set; }
+    public bool DidModifyTaskbarAutoHide { get; set; }
     public int? PreviousTaskbarAutoHide { get; set; }
     public int? PreviousShowRecent { get; set; }
     public int? PreviousShowFrequent { get; set; }
@@ -189,7 +191,6 @@ public sealed class PresentationSnapshot
     public bool? PreviousMicMuted { get; set; }
     public string? PreviousOutputDeviceId { get; set; }
     public string? PreviousInputDeviceId { get; set; }
-    public List<long> CloakedWindowHandles { get; set; } = new();
     public List<long> HiddenWindowHandles { get; set; } = new();
     public List<long> HiddenTaskbarHandles { get; set; } = new();
 }
@@ -216,7 +217,27 @@ public static class SettingsStore
             if (!File.Exists(SettingsPath))
                 return new AppSettings();
             var json = File.ReadAllText(SettingsPath);
-            return JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? new AppSettings();
+            var loaded = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? new AppSettings();
+
+            // Migrate stale configs from v1.0–v1.3 (e.g. old Strategy=2 legacy mode or taskbar auto-hide)
+            bool migrated = false;
+            if (!Enum.IsDefined(typeof(BlockStrategy), loaded.Strategy))
+            {
+                loaded.Strategy = BlockStrategy.StrictClean;
+                migrated = true;
+            }
+            if (loaded.SchemaVersion < 140)
+            {
+                loaded.Strategy = BlockStrategy.StrictClean;
+                loaded.AutoHideTaskbar = false;
+                loaded.FilterTaskbarToAllowedApps = true;
+                loaded.ShowAllowedDesktopIcons = true;
+                loaded.BlockedProcesses.RemoveAll(p => p.Equals("explorer", StringComparison.OrdinalIgnoreCase));
+                loaded.SchemaVersion = 140;
+                migrated = true;
+            }
+            if (migrated) Save(loaded);
+            return loaded;
         }
         catch
         {
