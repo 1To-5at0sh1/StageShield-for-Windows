@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>StageShield</AssemblyName>
+    <RootNamespace>StageShield</RootNamespace>
+    <Version>1.0.0</Version>
+    <Authors>1To-5at0sh1</Authors>
+    <Product>StageShield for Windows</Product>
+    <Description>Lightweight native Windows 10/11 system-tray presentation &amp; privacy shield (zero Electron).</Description>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <AssemblyMetadata Include="GitHubRepo" Value="$(GITHUB_REPO)" />
+  </ItemGroup>
+
+</Project>
