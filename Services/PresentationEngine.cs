@@ -97,7 +97,7 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
         _guardTimer.Tick += (_, _) =>
         {
             if (IsPresenting)
-                AppGuardController.Enforce(Settings.BlockedProcesses, Settings.Strategy, Snapshot);
+                AppGuardController.Enforce(Settings.BlockedProcesses, Settings.Strategy, Settings.FilterTaskbarToAllowedApps, Snapshot);
         };
 
         _hotKeys = new GlobalHotKeyManager(HandleHotKey);
@@ -231,7 +231,7 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
             DesktopIconsController.SetIconsVisible(false);
 
         if (Settings.SolidPresentationWallpaper)
-            _curtains.Show(Settings.Scope, Settings.TargetDisplayName, Settings.PresentationBgColor);
+            _curtains.Show(Settings.Scope, Settings.TargetDisplayName, Settings.PresentationBgColor, Settings.ShowAllowedDesktopIcons, Settings.AllowedProcesses);
 
         if (Settings.AutoHideTaskbar)
             TaskbarController.SetAutoHide(true);
@@ -257,7 +257,7 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
         if (Settings.MuteMicOnPresent)
             CoreAudioController.SetMute(EDataFlow.Capture, true);
 
-        AppGuardController.Enforce(Settings.BlockedProcesses, Settings.Strategy, Snapshot);
+        AppGuardController.Enforce(Settings.BlockedProcesses, Settings.Strategy, Settings.FilterTaskbarToAllowedApps, Snapshot);
         SettingsStore.SaveSnapshot(Snapshot);
 
         _guardTimer.Start();

@@ -5,9 +5,11 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Forms;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using StageShield.Models;
 
@@ -44,14 +46,12 @@ public static class DesktopIconsController
         IntPtr shellView = NativeWin32.FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
         if (shellView == IntPtr.Zero)
         {
-            IntPtr workerW = IntPtr.Zero;
             NativeWin32.EnumWindows((hwnd, _) =>
             {
                 IntPtr child = NativeWin32.FindWindowEx(hwnd, IntPtr.Zero, "SHELLDLL_DefView", null);
                 if (child != IntPtr.Zero)
                 {
                     shellView = child;
-                    workerW = hwnd;
                     return false;
                 }
                 return true;
@@ -74,11 +74,61 @@ public static class DesktopIconsController
     }
 }
 
+[ComImport, Guid("56FDF342-FD6D-11d0-958A-006097C9A090"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface ITaskbarList
+{
+    [PreserveSig] int HrInit();
+    [PreserveSig] int AddTab(IntPtr hwnd);
+    [PreserveSig] int DeleteTab(IntPtr hwnd);
+    [PreserveSig] int ActivateTab(IntPtr hwnd);
+    [PreserveSig] int SetActiveAlt(IntPtr hwnd);
+}
+
+public static class TaskbarFilterController
+{
+    private static readonly Guid ClsidTaskbarList = new("56FDF344-FD6D-11d0-958A-006097C9A090");
+
+    private static ITaskbarList? CreateList()
+    {
+        try
+        {
+            var type = Type.GetTypeFromCLSID(ClsidTaskbarList);
+            if (type == null || Activator.CreateInstance(type) is not ITaskbarList list) return null;
+            list.HrInit();
+            return list;
+        }
+        catch { return null; }
+    }
+
+    public static bool HideTab(IntPtr hwnd)
+    {
+        var list = CreateList();
+        if (list == null) return false;
+        try { return list.DeleteTab(hwnd) == 0; }
+        catch { return false; }
+        finally { Marshal.ReleaseComObject(list); }
+    }
+
+    public static void ShowTab(IntPtr hwnd)
+    {
+        var list = CreateList();
+        if (list == null) return;
+        try { list.AddTab(hwnd); }
+        catch { }
+        finally { Marshal.ReleaseComObject(list); }
+    }
+}
+
 public sealed class WallpaperCurtainManager
 {
     private readonly List<Window> _curtains = new();
 
-    public void Show(DisplayScope scope, string targetDeviceName, string hexColor)
+    public void Show(
+        DisplayScope scope,
+        string targetDeviceName,
+        string hexColor,
+        bool showAllowedIcons,
+        IEnumerable<string> allowedProcesses)
     {
         Hide();
         var targets = scope == DisplayScope.AllDisplays
@@ -90,6 +140,8 @@ public sealed class WallpaperCurtainManager
         Color color;
         try { color = (Color)ColorConverter.ConvertFromString(hexColor); }
         catch { color = Color.FromRgb(11, 13, 18); }
+
+        var allowedItems = showAllowedIcons ? ResolveAllowedItems(allowedProcesses) : new List<(string Name, string ExePath, ImageSource? Icon)>();
 
         foreach (var screen in targets)
         {
@@ -107,12 +159,136 @@ public sealed class WallpaperCurtainManager
                 Height = screen.Bounds.Height,
                 Topmost = false
             };
+
+            if (allowedItems.Count > 0)
+            {
+                var panel = new WrapPanel
+                {
+                    Orientation = System.Windows.Controls.Orientation.Vertical,
+                    Margin = new Thickness(28, 28, 28, 68),
+                    VerticalAlignment = VerticalAlignment.Top,
+                    HorizontalAlignment = System.Windows.HorizontalAlignment.Left
+                };
+
+                foreach (var item in allowedItems)
+                {
+                    var tile = new System.Windows.Controls.Button
+                    {
+                        Width = 88,
+                        Height = 90,
+                        Margin = new Thickness(8),
+                        Background = Brushes.Transparent,
+                        BorderThickness = new Thickness(0),
+                        Cursor = System.Windows.Input.Cursors.Hand,
+                        Tag = item.ExePath
+                    };
+
+                    var stack = new StackPanel { HorizontalAlignment = System.Windows.HorizontalAlignment.Center };
+                    if (item.Icon != null)
+                    {
+                        stack.Children.Add(new System.Windows.Controls.Image
+                        {
+                            Source = item.Icon,
+                            Width = 42,
+                            Height = 42,
+                            Margin = new Thickness(0, 4, 0, 6)
+                        });
+                    }
+                    else
+                    {
+                        stack.Children.Add(new TextBlock
+                        {
+                            Text = "▣",
+                            FontSize = 30,
+                            Foreground = new SolidColorBrush(Color.FromRgb(147, 197, 253)),
+                            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                            Margin = new Thickness(0, 4, 0, 6)
+                        });
+                    }
+
+                    stack.Children.Add(new TextBlock
+                    {
+                        Text = item.Name,
+                        Foreground = new SolidColorBrush(Color.FromRgb(229, 231, 235)),
+                        FontSize = 11.5,
+                        TextAlignment = TextAlignment.Center,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        MaxWidth = 80
+                    });
+
+                    tile.Content = stack;
+                    tile.Click += (_, _) =>
+                    {
+                        try
+                        {
+                            if (!string.IsNullOrEmpty(item.ExePath))
+                                Process.Start(new ProcessStartInfo(item.ExePath) { UseShellExecute = true });
+                        }
+                        catch { }
+                    };
+
+                    panel.Children.Add(tile);
+                }
+
+                w.Content = panel;
+            }
+
             w.Show();
-            // Send curtain behind normal apps using HWND_BOTTOM
             var hwnd = new WindowInteropHelper(w).Handle;
             SetWindowPos(hwnd, new IntPtr(1), screen.Bounds.Left, screen.Bounds.Top, screen.Bounds.Width, screen.Bounds.Height, 0x0010);
             _curtains.Add(w);
         }
+    }
+
+    private static List<(string Name, string ExePath, ImageSource? Icon)> ResolveAllowedItems(IEnumerable<string> allowedProcesses)
+    {
+        var results = new List<(string Name, string ExePath, ImageSource? Icon)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var raw in allowedProcesses)
+        {
+            var procName = raw.Trim();
+            if (string.IsNullOrEmpty(procName) || !seen.Add(procName)) continue;
+
+            string? exePath = null;
+            try
+            {
+                var running = Process.GetProcessesByName(procName);
+                foreach (var p in running)
+                {
+                    try
+                    {
+                        exePath ??= p.MainModule?.FileName;
+                    }
+                    catch { }
+                    finally { p.Dispose(); }
+                }
+            }
+            catch { }
+
+            if (string.IsNullOrEmpty(exePath))
+                continue;
+
+            ImageSource? iconSource = null;
+            try
+            {
+                using var ico = System.Drawing.Icon.ExtractAssociatedIcon(exePath);
+                if (ico != null)
+                {
+                    var bmp = Imaging.CreateBitmapSourceFromHIcon(
+                        ico.Handle,
+                        Int32Rect.Empty,
+                        BitmapSizeOptions.FromWidthAndHeight(48, 48));
+                    bmp.Freeze();
+                    iconSource = bmp;
+                }
+            }
+            catch { }
+
+            results.Add((procName, exePath, iconSource));
+        }
+
+        return results;
     }
 
     public void Hide()
@@ -149,7 +325,6 @@ public static class TaskbarController
 
 public static class ExplorerPrivacyController
 {
-    private const string ExplorerAdvancedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
     private const string ExplorerKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer";
 
     public static (int? showRecent, int? showFrequent) GetState()
@@ -170,7 +345,6 @@ public static class ExplorerPrivacyController
         {
             try { NativeWin32.SHAddToRecentDocs(0, IntPtr.Zero); } catch { }
         }
-        _ = ExplorerAdvancedKey;
     }
 
     public static void Restore(int? prevRecent, int? prevFrequent)
@@ -237,6 +411,7 @@ public static class AppGuardController
     public static void Enforce(
         IEnumerable<string> blockedProcesses,
         BlockStrategy strategy,
+        bool filterTaskbar,
         PresentationSnapshot snapshot)
     {
         var blockedSet = new HashSet<string>(
@@ -244,7 +419,6 @@ public static class AppGuardController
             StringComparer.OrdinalIgnoreCase);
         if (blockedSet.Count == 0) return;
 
-        // Alt key bypass for KeepRunning
         bool altHeld = (NativeWin32.GetAsyncKeyState(0x12) & 0x8000) != 0;
 
         foreach (var proc in Process.GetProcesses())
@@ -263,6 +437,13 @@ public static class AppGuardController
 
                 var hwnd = proc.MainWindowHandle;
                 if (hwnd == IntPtr.Zero) continue;
+
+                if (filterTaskbar)
+                {
+                    long handle = hwnd.ToInt64();
+                    if (!snapshot.HiddenTaskbarHandles.Contains(handle) && TaskbarFilterController.HideTab(hwnd))
+                        snapshot.HiddenTaskbarHandles.Add(handle);
+                }
 
                 if (strategy == BlockStrategy.ScreenShareInvisible)
                 {
@@ -291,6 +472,14 @@ public static class AppGuardController
 
     public static void RestoreWindows(PresentationSnapshot snapshot)
     {
+        foreach (long raw in snapshot.HiddenTaskbarHandles)
+        {
+            var hwnd = new IntPtr(raw);
+            if (NativeWin32.IsWindow(hwnd))
+                TaskbarFilterController.ShowTab(hwnd);
+        }
+        snapshot.HiddenTaskbarHandles.Clear();
+
         foreach (long raw in snapshot.CloakedWindowHandles)
         {
             var hwnd = new IntPtr(raw);
@@ -376,7 +565,7 @@ public static class UpdateChecker
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(10) };
 
     public static string CurrentVersion =>
-        Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0";
+        Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.1.0";
 
     public static string BundledRepoSlug
     {
