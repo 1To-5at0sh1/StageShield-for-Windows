@@ -102,12 +102,14 @@ public sealed class PresentationEngine : INotifyPropertyChanged, IDisposable
         _guardTimer.Tick += (_, _) =>
         {
             if (IsPresenting)
+            {
                 var intercepted = AppGuardController.Enforce(Settings.BlockedProcesses, Settings.Strategy, Settings.FilterTaskbarToAllowedApps, Snapshot);
                 if (intercepted.Count > 0)
                 {
                     var names = string.Join(", ", intercepted.Distinct(StringComparer.OrdinalIgnoreCase));
                     BlockedAppIntercepted?.Invoke(L10n.Tr($"已拦截封锁应用：{names}", $"已攔截封鎖應用：{names}", $"Blocked app prevented: {names}"));
                 }
+            }
         };
 
         _hotKeys = new GlobalHotKeyManager(HandleHotKey);

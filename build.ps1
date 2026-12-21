@@ -29,6 +29,7 @@ dotnet publish StageShield.csproj `
     -p:Version=$cleanVer `
     -p:GITHUB_REPO=$GitHubRepo `
     -o $outDir
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 
 $exePath = Join-Path $outDir "StageShield.exe"
 $prefix = "StageShield-$cleanVer-Windows-x64"
